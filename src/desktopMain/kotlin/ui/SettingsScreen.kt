@@ -357,9 +357,9 @@ fun SettingsScreen(
 
 /**
  * The app bar that appears once the content scrolls: the gear the hero left
- * behind, the title, numbered jump chips for every visible section, and the
- * search toggle. Back lives under the section list instead (rail, or the
- * closing row on narrow windows).
+ * behind, the title, numbered jump chips for every visible section, the
+ * search toggle right beside those chips, and the Back pill at the right
+ * end. The rail carries its own Back under the section list.
  */
 @Composable
 private fun SettingsTopBar(
@@ -386,10 +386,13 @@ private fun SettingsTopBar(
             modifier = Modifier.padding(start = 8.dp)
         )
 
+        // Content-sized rather than weighted: the search toggle sits
+        // directly to the right of the chips instead of being pushed to the
+        // far end of the bar, so Back owns the right edge. The row still
+        // scrolls when the window is too narrow for every chip.
         Row(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
-                .weight(1f, fill = false)
                 .horizontalScroll(rememberScrollState())
                 .padding(start = 12.dp)
         ) {
@@ -403,9 +406,7 @@ private fun SettingsTopBar(
             }
         }
 
-        Spacer(Modifier.weight(1f))
-
-        BackChip(onClick = onBack)
+        Spacer(Modifier.width(10.dp))
 
         SettingsIconButton(
             icon = RibbonIcons.Find,
@@ -413,6 +414,10 @@ private fun SettingsTopBar(
             active = searchOpen,
             onClick = onToggleSearch
         )
+
+        Spacer(Modifier.weight(1f))
+
+        BackChip(onClick = onBack)
     }
 }
 
