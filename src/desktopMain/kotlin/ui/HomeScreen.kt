@@ -48,6 +48,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import data.AppRelease
@@ -240,23 +241,25 @@ fun HomeScreen(
                 fontWeight = FontWeight.Medium
             )
             Spacer(Modifier.height(18.dp))
+            // The whole-Bible wheel sits in the middle of the row and is a
+            // size larger than the two testament wheels flanking it, so the
+            // overall progress reads first and the testaments read as its
+            // two halves.
             val progress = studyProgress(books)
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                ProgressRing(progress.oldTestament, "Old Testament", Modifier.weight(1f))
-                ProgressRing(progress.newTestament, "New Testament", Modifier.weight(1f))
-                ProgressRing(progress.wholeBible, "Whole Bible", Modifier.weight(1f))
+                ProgressRing(progress.oldTestament, "Old Testament")
+                ProgressRing(
+                    percent = progress.wholeBible,
+                    label = "Whole Bible",
+                    diameter = 104.dp
+                )
+                ProgressRing(progress.newTestament, "New Testament")
             }
             Spacer(Modifier.height(18.dp))
-            Text(
-                text = "Read a chapter to grow your progress.",
-                color = MenuMuted.copy(alpha = 0.7f),
-                fontSize = 12.sp,
-                textAlign = TextAlign.Center
-            )
-            Spacer(Modifier.height(6.dp))
         }
 
         Row(
@@ -517,7 +520,14 @@ private fun UpdateChip(
 
 
 @Composable
-private fun ProgressRing(percent: Int, label: String, modifier: Modifier = Modifier) {
+private fun ProgressRing(
+    percent: Int,
+    label: String,
+    modifier: Modifier = Modifier,
+    // Ring diameter; the stroke and the percentage scale with it, so a
+    // larger ring reads as the same wheel drawn bigger.
+    diameter: Dp = 86.dp
+) {
     val ringColor = MenuLine
     val progressColor = MenuGold
     val animatedProgress by animateFloatAsState(
@@ -530,11 +540,11 @@ private fun ProgressRing(percent: Int, label: String, modifier: Modifier = Modif
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
-            modifier = Modifier.size(86.dp),
+            modifier = Modifier.size(diameter),
             contentAlignment = Alignment.Center
         ) {
             Canvas(Modifier.fillMaxSize()) {
-                val stroke = 6.dp.toPx()
+                val stroke = diameter.toPx() * 0.07f
                 drawArc(
                     color = ringColor,
                     startAngle = -90f,
@@ -555,7 +565,7 @@ private fun ProgressRing(percent: Int, label: String, modifier: Modifier = Modif
             Text(
                 text = "$percent%",
                 color = MenuCream,
-                fontSize = 16.sp,
+                fontSize = (diameter.value * 0.186f).sp,
                 fontWeight = FontWeight.Medium
             )
         }
