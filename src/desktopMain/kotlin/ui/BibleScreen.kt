@@ -795,12 +795,7 @@ fun BibleScreen(
                                                 .fillMaxSize()
                                                 .graphicsLayer { alpha = barAlpha }
                                         ) {
-                                            BibleSectionBar(
-                                                title = "The Bible",
-                                                sections = testamentSections,
-                                                activeId = rootActiveSectionId,
-                                                onJump = jumpToSection
-                                            )
+                                            BibleSectionBar(title = "The Bible")
                                         }
                                     }
                                 }
