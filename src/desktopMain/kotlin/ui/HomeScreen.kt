@@ -36,6 +36,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -43,6 +44,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -61,8 +63,23 @@ import data.openExternalUrl
 import java.time.LocalDate
 import java.util.Random
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import model.Book
+
+
+/** How long the hero word holds before dissolving into the other one. */
+private const val HERO_WORD_HOLD_MILLIS = 3600L
+
+/** Duration of the cross-dissolve between HOLY and JASON. */
+private const val HERO_WORD_FADE_MILLIS = 700
+
+/**
+ * The first word of the home hero: the app's name swaps in for HOLY and
+ * back again, so the menu reads "HOLY BIBLE" with a small wink at
+ * "JASON BIBLE".
+ */
+internal fun heroLeadingWord(showJason: Boolean): String = if (showJason) "JASON" else "HOLY"
 
 
 /** The verse shown on Home as today's Daily Verse. */
@@ -123,6 +140,57 @@ private val MenuMuted: Color
     @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
 private val MenuLine: Color
     @Composable get() = MaterialTheme.colorScheme.outlineVariant
+
+
+/**
+ * The home hero: "HOLY BIBLE" in serif capitals, where the gold first word
+ * slowly dissolves into "JASON" and back. Both words share one Box, so the
+ * heading keeps a constant width and never nudges the rest of the menu while
+ * the swap runs.
+ */
+@Composable
+private fun HeroTitle() {
+    var showJason by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(HERO_WORD_HOLD_MILLIS)
+            showJason = !showJason
+        }
+    }
+    val jasonAlpha by animateFloatAsState(
+        targetValue = if (showJason) 1f else 0f,
+        animationSpec = tween(durationMillis = HERO_WORD_FADE_MILLIS),
+        label = "hero-word"
+    )
+    val wordStyle = TextStyle(
+        fontFamily = FontFamily.Serif,
+        fontWeight = FontWeight.Bold,
+        fontSize = 36.sp,
+        letterSpacing = 3.sp
+    )
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = heroLeadingWord(showJason = false),
+                color = MenuGold,
+                style = wordStyle,
+                modifier = Modifier.alpha(1f - jasonAlpha)
+            )
+            Text(
+                text = heroLeadingWord(showJason = true),
+                color = MenuGold,
+                style = wordStyle,
+                modifier = Modifier.alpha(jasonAlpha)
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text = "BIBLE",
+            color = MenuCream,
+            style = wordStyle
+        )
+    }
+}
 
 
 @Composable
@@ -187,14 +255,7 @@ fun HomeScreen(
                 modifier = Modifier.width(25.dp).height(36.dp)
             )
             Spacer(Modifier.height(12.dp))
-            Text(
-                text = "HOLY BIBLE",
-                color = MenuCream,
-                fontFamily = FontFamily.Serif,
-                fontWeight = FontWeight.Bold,
-                fontSize = 36.sp,
-                letterSpacing = 3.sp
-            )
+            HeroTitle()
             Spacer(Modifier.height(26.dp))
 
             DailyVerseCard(
