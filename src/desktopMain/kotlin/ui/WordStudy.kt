@@ -18,6 +18,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -433,7 +434,15 @@ internal fun StrongsVerseText(
                     color = MaterialTheme.colorScheme.inverseSurface
                 ) {
                     Text(
-                        text = "${hovered.number} \u00B7 ${hoverCount}\u00D7 in this chapter",
+                        // Number, how the word is said aloud (once the
+                        // dictionary is parsed) and its chapter count.
+                        text = buildString {
+                            append(hovered.number)
+                            StrongsRepository.pronunciationOf(hovered.number)?.let {
+                                append(" \u00B7 ").append(it)
+                            }
+                            append(" \u00B7 ${hoverCount}\u00D7 in this chapter")
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.inverseOnSurface,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -580,6 +589,16 @@ internal fun strongsTranslationGlosses(entry: String, max: Int = 5): List<String
 
 
 /**
+ * Whether tapping the word-study link of [number] can lead anywhere. While
+ * the concordance is still parsing every tap is allowed — the first one
+ * starts the parse. Once it has loaded, a number with no entry can only
+ * produce a "No definition found" dead end, so its tap does nothing.
+ */
+internal fun strongsHasStudyEntry(number: String, loaded: Boolean): Boolean =
+    !loaded || StrongsRepository.definition(number) != null
+
+
+/**
  * Definition card shown under the verse whose word was clicked: the Strong's
  * number badge and surface word, then the decoded root / transliteration /
  * pronunciation / parsing, then the full definition entry. While the
@@ -597,6 +616,15 @@ internal fun WordStudyPanel(
     onOpenLexicon: (String) -> Unit = {}
 ) {
     val definition = if (loaded) StrongsRepository.definition(token.number) else null
+
+    // Nothing to study for this number: close instead of leaving a "No
+    // definition found" card behind the clicked word (the verse rows also
+    // drop such clicks once the dictionary is loaded; this covers the very
+    // first click that triggered the load).
+    if (loaded && definition == null) {
+        LaunchedEffect(Unit) { onClose() }
+        return
+    }
 
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -658,19 +686,11 @@ internal fun WordStudyPanel(
             }
 
             when {
-                !loaded -> {
+                definition == null -> {
                     Text(
                         text = "Loading Strong's definitions…",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                definition == null -> {
-                    Text(
-                        text = "No definition found for ${token.number}.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
                     )
                 }
 
@@ -764,6 +784,13 @@ internal fun WordStudyMiniPanel(
 ) {
     val definition = if (loaded) StrongsRepository.definition(token.number) else null
 
+    // Same dead-end guard as the full panel: an entry-less number closes
+    // the mini panel instead of showing "No definition found".
+    if (loaded && definition == null) {
+        LaunchedEffect(Unit) { onClose() }
+        return
+    }
+
     Surface(
         shape = RoundedCornerShape(8.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
@@ -827,19 +854,11 @@ internal fun WordStudyMiniPanel(
             }
 
             when {
-                !loaded -> {
+                definition == null -> {
                     Text(
                         text = "Loading Strong's definitions…",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                definition == null -> {
-                    Text(
-                        text = "No definition found for ${token.number}.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.error
                     )
                 }
 

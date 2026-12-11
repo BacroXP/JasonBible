@@ -307,6 +307,17 @@ fun BibleScreen(
         }
     }
 
+    // The word-aligned interlinear writes each Greek word's pronunciation
+    // under it, which comes from the Strong's concordance — load it along
+    // with the Greek module once alignment is on (the same cache the word
+    // study uses, so a later word click is instant).
+    androidx.compose.runtime.LaunchedEffect(interlinearMode) {
+        if (interlinearMode == InterlinearMode.ALIGNED && !strongsLoaded) {
+            StrongsRepository.ensureLoaded()
+            strongsLoaded = true
+        }
+    }
+
     // The Hebrew section of the verse card needs the bundled Hebrew module;
     // parse it (off the UI thread, cached afterwards) on the first click.
     androidx.compose.runtime.LaunchedEffect(selectedVerseDetail) {
