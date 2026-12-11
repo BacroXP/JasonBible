@@ -21,7 +21,11 @@ object HebrewLexicon {
     /** One lemma reachable from a consonant skeleton. */
     private data class Entry(
         val number: String,
-        val options: List<String>
+        val options: List<String>,
+        /** How the lemma is said aloud — the Strong's transliteration
+         *  ("'e\u0306lo\u0304h\u0131\u0304ym"), or its pronunciation guide
+         *  when there is no transliteration. Empty when it has neither. */
+        val pronunciation: String
     )
 
     /** Niqqud (vowel points) and cantillation accents. */
@@ -74,16 +78,24 @@ object HebrewLexicon {
 
     // Skeleton → lemmas. Rebuilt only when the definition collection
     // changes: the caller passes `StrongsRepository.allDefinitions()`, a
-    // view over one immutable map, so size plus the first/last number is
-    // enough to tell snapshots apart without re-hashing the whole concordance.
-    private var indexKey: Triple<Int, String, String>? = null
+    // view over one immutable map, so the size plus the first/last records
+    // are enough to tell snapshots apart without re-hashing the whole
+    // concordance (the records' own equality covers test lists that differ
+    // only in content).
+    private data class IndexKey(
+        val size: Int,
+        val first: StrongsRepository.StrongsDefinition?,
+        val last: StrongsRepository.StrongsDefinition?
+    )
+
+    private var indexKey: IndexKey? = null
     private var indexMap: Map<String, List<Entry>> = emptyMap()
 
     private fun index(definitions: Collection<StrongsRepository.StrongsDefinition>): Map<String, List<Entry>> {
-        val key = Triple(
-            definitions.size,
-            definitions.firstOrNull()?.number.orEmpty(),
-            definitions.lastOrNull()?.number.orEmpty()
+        val key = IndexKey(
+            size = definitions.size,
+            first = definitions.firstOrNull(),
+            last = definitions.lastOrNull()
         )
         synchronized(this) {
             if (indexKey == key) return indexMap
@@ -95,7 +107,11 @@ object HebrewLexicon {
                 // marker) — leave it out so its words read as untranslatable.
                 val options = strongsGlossList(def.entry, MAX_OPTIONS)
                 if (options.isEmpty()) continue
-                val entry = Entry(def.number, options)
+                val entry = Entry(
+                    number = def.number,
+                    options = options,
+                    pronunciation = StrongsRepository.pronunciationOf(def)
+                )
                 for (skeleton in normalize(def.rootWord).split(SPACES)) {
                     if (skeleton.length < 2) continue
                     map.getOrPut(skeleton) { ArrayList(2) } += entry
@@ -107,17 +123,26 @@ object HebrewLexicon {
         }
     }
 
-    private fun optionsOf(word: String, index: Map<String, List<Entry>>, max: Int): List<String> {
+    /**
+     * The lemmas on [word]'s most specific matching skeleton (the word
+     * itself first, then with one / two prefix letters peeled off), or an
+     * empty list when no skeleton is in the index.
+     */
+    private fun matchedEntries(
+        word: String,
+        index: Map<String, List<Entry>>
+    ): List<Entry> {
         for (skeleton in skeletons(word)) {
-            val entries = index[skeleton] ?: continue
-            val options = entries
-                .flatMap { it.options }
-                .distinct()
-                .take(max)
-            if (options.isNotEmpty()) return options
+            index[skeleton]?.let { return it }
         }
         return emptyList()
     }
+
+    private fun optionsOf(word: String, index: Map<String, List<Entry>>, max: Int): List<String> =
+        matchedEntries(word, index)
+            .flatMap { it.options }
+            .distinct()
+            .take(max)
 
     /**
      * Plain-language translation options for [word] (at most [max]), taken
@@ -141,5 +166,23 @@ object HebrewLexicon {
     ): Map<String, List<String>> {
         val index = index(definitions)
         return words.associateWith { word -> optionsOf(word, index, max) }
+    }
+
+    /**
+     * How each word of one verse is said aloud, resolved from the same
+     * single pass over the concordance as [translationOptionsForVerse]:
+     * the transliteration of the first matching lemma (e.g. "'e\u0306lo\u0304h\u0131\u0304ym"),
+     * else its pronunciation guide. Words with no entry map to "".
+     */
+    fun pronunciationsForVerse(
+        words: List<String>,
+        definitions: Collection<StrongsRepository.StrongsDefinition>
+    ): Map<String, String> {
+        val index = index(definitions)
+        return words.associateWith { word ->
+            matchedEntries(word, index)
+                .firstNotNullOfOrNull { it.pronunciation.ifEmpty { null } }
+                .orEmpty()
+        }
     }
 }
