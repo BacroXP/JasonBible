@@ -7,8 +7,12 @@ package ui
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -53,6 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -63,8 +68,11 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import data.BibleCatalog
 import data.BibleRepository
 import data.SettingsManager
@@ -673,30 +681,18 @@ fun BibleScreen(
                     .padding(if (compact) 12.dp else 24.dp)
                     .fillMaxSize()
             ) {
-                // Header: title (standalone) + quick translation switcher.
-                // The switcher is shown in both the full Bible screen and
-                // the compact SPLIT pane, so switching Bibles never
-                // requires leaving the reading view.
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    if (showBackButton) {
-                        Text(
-                            text = "\u2190 Menu",
-                            color = MaterialTheme.colorScheme.primary,
-                            style = MaterialTheme.typography.labelMedium,
-                            modifier = Modifier.clickable {
-                                SoundManager.play(SoundEvent.Click)
-                                back()
-                            }
-                        )
-                    }
-                    Spacer(Modifier.weight(1f))
-                    TranslationSwitcher(
-                        compact = compact,
-                        onOpenGlobalSearch = onOpenGlobalSearch
+                // Reading views keep a bare back button into the main menu.
+                // The book index has none: its back button sits at the
+                // bottom of the sidebar, under the Translation pickers.
+                if (showBackButton && selectedBook != null) {
+                    Text(
+                        text = "\u2190 Menu",
+                        color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.clickable {
+                            SoundManager.play(SoundEvent.Click)
+                            back()
+                        }
                     )
                 }
 
@@ -799,12 +795,7 @@ fun BibleScreen(
                                                 .fillMaxSize()
                                                 .graphicsLayer { alpha = barAlpha }
                                         ) {
-                                            BibleSectionBar(
-                                                title = "The Bible",
-                                                sections = testamentSections,
-                                                activeId = rootActiveSectionId,
-                                                onJump = jumpToSection
-                                            )
+                                            BibleSectionBar(title = "The Bible")
                                         }
                                     }
                                 }
@@ -818,7 +809,13 @@ fun BibleScreen(
                                         BibleSectionRail(
                                             sections = testamentSections,
                                             activeId = rootActiveSectionId,
-                                            onJump = jumpToSection
+                                            onJump = jumpToSection,
+                                            footer = {
+                                                TranslationSidebarPickers(
+                                                    showBackButton = showBackButton,
+                                                    onBack = back
+                                                )
+                                            }
                                         )
                                     }
                                     Column(
@@ -828,11 +825,23 @@ fun BibleScreen(
                                             .verticalScroll(rootScroll)
                                             .padding(horizontal = if (showRail) 6.dp else 0.dp)
                                     ) {
+                                        // Narrow windows hide the rail, so
+                                        // the index keeps the menu button at
+                                        // the top of the page there.
+                                        if (showBackButton && !showRail) {
+                                            Text(
+                                                text = "\u2190 Menu",
+                                                color = MaterialTheme.colorScheme.primary,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                modifier = Modifier.clickable {
+                                                    SoundManager.play(SoundEvent.Click)
+                                                    back()
+                                                }
+                                            )
+                                        }
                                         BibleHero(
                                             eyebrow = "SCRIPTURE",
-                                            title = "The Bible",
-                                            subtitle = "Choose a book to read \u2014 " +
-                                                "${books.size} books in this translation."
+                                            title = "The Bible"
                                         )
                                         BookSection(
                                             section = testamentSections[0],
@@ -1247,123 +1256,6 @@ fun BibleScreen(
 }
 
 
-@Composable
-private fun TranslationSwitcher(
-    compact: Boolean,
-    onOpenGlobalSearch: () -> Unit = {}
-) {
-    var menuOpen by remember { mutableStateOf(false) }
-    // Include the language so same-named translations across languages
-    // (e.g. two "Luther" modules) are distinguishable at a glance.
-    val currentEntry = BibleCatalog.entryFor(SettingsManager.translation)
-    val currentName = currentEntry?.let { "${it.languageName} · ${it.displayName}" }
-        ?: "Bible"
-
-    Box {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .clickable { menuOpen = true }
-                .padding(horizontal = 10.dp, vertical = if (compact) 4.dp else 6.dp)
-        ) {
-            Text(
-                text = currentName,
-                style = if (compact) {
-                    MaterialTheme.typography.labelMedium
-                } else {
-                    MaterialTheme.typography.bodyMedium
-                },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = if (compact) 200.dp else 320.dp)
-            )
-            Text(
-                text = "▾",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-
-        DropdownMenu(
-            expanded = menuOpen,
-            onDismissRequest = { menuOpen = false }
-        ) {
-            // Ctrl+F while this dropdown (a focusable popup window) is
-            // open: dismiss it and open the global search — the root
-            // handler can't see the popup.
-            val dropdownKeyHandler = globalSearchDialogKeyHandler(
-                onDismiss = { menuOpen = false },
-                onOpenGlobalSearch = onOpenGlobalSearch
-            )
-            // Grouped by language (non-clickable separator items);
-            // scrollable so the full catalog fits on screen. The currently
-            // active module is marked bold-primary so the user can see at
-            // a glance which translation is loaded.
-            // NOTE: `heightIn` must come BEFORE `verticalScroll` — with
-            // the scroll modifier outermost, a DropdownMenu popup measures
-            // its content with infinite max height while it re-lays-out
-            // during dismissal (e.g. right as a translation switch
-            // recomposes the pane), which makes the scrollable throw
-            // "measured with an infinity maximum height constraints".
-            // Bounding the max height first gives the scrollable a finite
-            // constraint to work with.
-            Column(
-                modifier = Modifier
-                    .onPreviewKeyEvent(dropdownKeyHandler)
-                    .heightIn(max = 380.dp)
-                    .verticalScroll(rememberScrollState())
-            ) {
-                var lastLanguage: String? = null
-                for (entry in BibleCatalog.entries) {
-                    if (entry.languageName != lastLanguage) {
-                        lastLanguage = entry.languageName
-                        // Non-clickable language separator. `enabled = false`
-                        // renders it dimmed — reads as a header, not an
-                        // available action.
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = entry.languageName,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            },
-                            enabled = false,
-                            onClick = {}
-                        )
-                    }
-                    val active = entry.moduleId == SettingsManager.translation
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = entry.displayName,
-                                color = if (active) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                },
-                                fontWeight = if (active) {
-                                    androidx.compose.ui.text.font.FontWeight.Bold
-                                } else {
-                                    androidx.compose.ui.text.font.FontWeight.Normal
-                                }
-                            )
-                        },
-                        onClick = {
-                            menuOpen = false
-                            SoundManager.play(SoundEvent.Click)
-                            SettingsManager.translation = entry.moduleId
-                            SettingsManager.language = entry.languageName
-                        }
-                    )
-                }
-            }
-        }
-    }
-}
-
 
 
 
@@ -1565,6 +1457,234 @@ private fun JumpToVerseDialog(
     )
 }
 
+
+
+/**
+ * Language the Bible index's Translations section shows as selected. Keeps
+ * the saved language while it still has translations; otherwise falls back
+ * to the active translation's own language (settings can go stale when a
+ * module is removed), then to the first available language.
+ */
+internal fun translationLanguageFor(
+    entries: List<BibleCatalog.BibleEntry>,
+    savedLanguage: String,
+    translationId: String
+): String {
+    val languages = entries.map { it.languageName }.distinct()
+    if (savedLanguage in languages) return savedLanguage
+    return entries.find { it.moduleId == translationId }?.languageName
+        ?: languages.firstOrNull().orEmpty()
+}
+
+
+/**
+ * Translation pickers of the Bible index sidebar: the language and the
+ * translation the reader opens, under their own TRANSLATION heading below
+ * the SECTIONS list. Mirrors the Settings screen's Translation section —
+ * picking a language also picks that language's first translation, and the
+ * active translation is marked gold.
+ */
+@Composable
+private fun TranslationSidebarPickers(
+    showBackButton: Boolean,
+    onBack: () -> Unit
+) {
+    val entries = BibleCatalog.entries
+    val languages = entries.map { it.languageName }.distinct().sorted()
+    val selectedLanguage = translationLanguageFor(
+        entries = entries,
+        savedLanguage = SettingsManager.language,
+        translationId = SettingsManager.translation
+    )
+    val translations = entries.filter { it.languageName == selectedLanguage }
+    val activeTranslation = translations
+        .find { it.moduleId == SettingsManager.translation }
+        ?.displayName
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 22.dp)
+    ) {
+        // Drawn like the rail's own SECTIONS heading, so the block reads as
+        // a second group in the sidebar rather than part of the book list.
+        Text(
+            text = "TRANSLATION",
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontFamily = FontFamily.Monospace,
+                letterSpacing = 2.sp,
+                fontWeight = FontWeight.SemiBold
+            ),
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+            modifier = Modifier.padding(start = 8.dp, bottom = 2.dp)
+        )
+        Column(
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            TranslationPickerLabel("Language")
+            TranslationPickerRow(
+                value = selectedLanguage.ifEmpty { "No translations installed" },
+                options = languages,
+                activeOption = selectedLanguage,
+                onSelect = { language ->
+                    SettingsManager.language = language
+                    entries.firstOrNull { it.languageName == language }
+                        ?.let { SettingsManager.translation = it.moduleId }
+                }
+            )
+            TranslationPickerLabel("Translation")
+            TranslationPickerRow(
+                value = activeTranslation ?: translations.firstOrNull()?.displayName
+                    ?: "No translations installed",
+                options = translations.map { it.displayName },
+                activeOption = activeTranslation,
+                onSelect = { name ->
+                    translations.find { it.displayName == name }
+                        ?.let { SettingsManager.translation = it.moduleId }
+                }
+            )
+        }
+        if (showBackButton) {
+            // Separates navigation from the translation controls above it.
+            androidx.compose.material3.HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                modifier = Modifier.padding(top = 6.dp)
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable {
+                        SoundManager.play(SoundEvent.Click)
+                        onBack()
+                    }
+                    .padding(horizontal = 8.dp, vertical = 7.dp)
+            ) {
+                Text(
+                    text = "\u2190 Menu",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+    }
+}
+
+
+/** Small caption above a picker in the sidebar's Translation block. */
+@Composable
+private fun TranslationPickerLabel(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 8.dp, top = 4.dp)
+    )
+}
+
+
+/**
+ * One compact dropdown row of the sidebar's Translation block: shows the
+ * current value and opens a scrollable menu of [options], with the active
+ * option marked gold like the top-bar switcher. Sized for the narrow rail.
+ */
+@Composable
+private fun TranslationPickerRow(
+    value: String,
+    options: List<String>,
+    activeOption: String?,
+    onSelect: (String) -> Unit
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    val enabled = options.isNotEmpty()
+    val hover = remember { MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
+
+    Box {
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = if (hovered && enabled) {
+                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+            } else {
+                Color.Transparent
+            },
+            border = BorderStroke(
+                width = 1.dp,
+                color = if (hovered && enabled) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                } else {
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                }
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .hoverable(hover)
+                .clickable(enabled = enabled) { menuOpen = true }
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp)
+            ) {
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (enabled) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = "\u25BE",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 6.dp)
+                )
+            }
+        }
+
+        DropdownMenu(
+            expanded = menuOpen,
+            onDismissRequest = { menuOpen = false }
+        ) {
+            // Bounding the max height before `verticalScroll` keeps the
+            // scrollable finite during the popup's dismissal re-layout.
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 380.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                options.forEach { option ->
+                    val active = option == activeOption
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = option,
+                                color = if (active) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal
+                            )
+                        },
+                        onClick = {
+                            menuOpen = false
+                            SoundManager.play(SoundEvent.Click)
+                            onSelect(option)
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
 
 
 /**
