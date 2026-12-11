@@ -12,12 +12,13 @@ class HebrewLexiconTest {
         number: String,
         rootWord: String,
         transliteration: String,
-        entry: String
+        entry: String,
+        pronunciation: String = ""
     ) = StrongsRepository.StrongsDefinition(
         number = number,
         rootWord = rootWord,
         transliteration = transliteration,
-        pronunciation = "",
+        pronunciation = pronunciation,
         tvm = null,
         entry = entry
     )
@@ -113,5 +114,44 @@ class HebrewLexiconTest {
         assertEquals(words, options.keys.toList())
         assertEquals(setOf("create", "choose"), options.getValue("ברא").toSet())
         assertTrue(options.getValue("בראשית").isEmpty())
+    }
+
+    @Test
+    fun pronunciationsFollowTheMatchedLemma() {
+        val definitions = listOf(
+            definition(
+                "H430", "אֱלֹהִים", "'ĕlōhı̄ym", "gods: - angels, God.",
+                pronunciation = "el-o-heem'"
+            ),
+            definition(
+                "H1254", "בָּרָא", "bârâ'", "to create: - create."
+            )
+        )
+        val words = HebrewLexicon.words("בראשית ברא אלהים")
+        val pronunciations = HebrewLexicon.pronunciationsForVerse(words, definitions)
+
+        // The transliteration is preferred over the pronunciation guide.
+        assertEquals("'ĕlōhı̄ym", pronunciations.getValue("אלהים"))
+        assertEquals("bârâ'", pronunciations.getValue("ברא"))
+        // No concordance entry: nothing to say, so the word gets no caption.
+        assertEquals("", pronunciations.getValue("בראשית"))
+    }
+
+    @Test
+    fun pronunciationsFallBackToThePronunciationGuide() {
+        val definitions = listOf(
+            // No transliteration, but a pronunciation guide.
+            definition(
+                "H430", "אֱלֹהִים", "", "gods: - God.",
+                pronunciation = "el-o-heem'"
+            ),
+            // Neither: the word gets no caption at all.
+            definition("H1254", "בָּרָא", "", "to create: - create.")
+        )
+        val words = HebrewLexicon.words("ברא אלהים")
+        val pronunciations = HebrewLexicon.pronunciationsForVerse(words, definitions)
+
+        assertEquals("el-o-heem'", pronunciations.getValue("אלהים"))
+        assertEquals("", pronunciations.getValue("ברא"))
     }
 }

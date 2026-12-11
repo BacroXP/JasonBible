@@ -434,7 +434,15 @@ internal fun StrongsVerseText(
                     color = MaterialTheme.colorScheme.inverseSurface
                 ) {
                     Text(
-                        text = "${hovered.number} \u00B7 ${hoverCount}\u00D7 in this chapter",
+                        // Number, how the word is said aloud (once the
+                        // dictionary is parsed) and its chapter count.
+                        text = buildString {
+                            append(hovered.number)
+                            StrongsRepository.pronunciationOf(hovered.number)?.let {
+                                append(" \u00B7 ").append(it)
+                            }
+                            append(" \u00B7 ${hoverCount}\u00D7 in this chapter")
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.inverseOnSurface,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)

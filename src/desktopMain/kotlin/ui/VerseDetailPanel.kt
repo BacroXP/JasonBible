@@ -37,6 +37,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -64,9 +65,11 @@ import model.Book
  *                  curated: nothing is invented when the verse has no
  *                  Strong's tagging.
  *  - Hebrew      — the verse from the bundled Hebrew module word by word,
- *                  right to left. Each word is a button; clicking one with a
- *                  concordance entry opens its possible translations. Words
- *                  without an entry stay visible but dimmed and inert.
+ *                  right to left. Each word is a button, with how the word
+ *                  is said aloud (its transliteration) written under it;
+ *                  clicking one with a concordance entry opens its possible
+ *                  translations. Words without an entry stay visible but
+ *                  dimmed and inert.
  *
  * The panel is intentionally inline (right under the verse) so the reader
  * never leaves the chapter to look something up.
@@ -146,6 +149,10 @@ internal fun VerseDetailPanel(
     }
     val hebrewOptions = remember(hebrewWords, definitions) {
         HebrewLexicon.translationOptionsForVerse(hebrewWords, definitions)
+    }
+    // How each word is said aloud ("'ĕlōhı̄ym"), shown under the word.
+    val hebrewPronunciations = remember(hebrewWords, definitions) {
+        HebrewLexicon.pronunciationsForVerse(hebrewWords, definitions)
     }
 
     Card(modifier = Modifier.fillMaxWidth()) {
@@ -361,6 +368,7 @@ internal fun VerseDetailPanel(
                             hebrewWords.forEach { word ->
                                 HebrewWordButton(
                                     word = word,
+                                    pronunciation = hebrewPronunciations[word].orEmpty(),
                                     translated = hebrewOptions[word]
                                         .orEmpty()
                                         .isNotEmpty(),
@@ -375,6 +383,7 @@ internal fun VerseDetailPanel(
                     openWord?.let { word ->
                         HebrewWordTranslations(
                             word = word,
+                            pronunciation = hebrewPronunciations[word].orEmpty(),
                             options = hebrewOptions[word].orEmpty()
                         )
                     }
@@ -457,13 +466,15 @@ private fun PanelDivider() {
 
 
 /**
- * One Hebrew word of the verse as a pill. Words with a concordance entry
+ * One Hebrew word of the verse as a pill: the word with how it is said
+ * aloud (its transliteration) underneath. Words with a concordance entry
  * are clickable and open their translations; words without one stay dimmed
  * and do nothing when clicked.
  */
 @Composable
 private fun HebrewWordButton(
     word: String,
+    pronunciation: String,
     translated: Boolean,
     open: Boolean,
     onClick: () -> Unit
@@ -499,23 +510,48 @@ private fun HebrewWordButton(
                 onClick()
             }
     ) {
-        Text(
-            text = word,
-            style = MaterialTheme.typography.bodyMedium,
-            color = if (translated || open) {
-                MaterialTheme.colorScheme.onSurface
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-            },
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(1.dp),
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-        )
+        ) {
+            Text(
+                text = word,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (translated || open) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                }
+            )
+            if (pronunciation.isNotEmpty()) {
+                // Latin transliteration, so keep it left-to-right inside the
+                // right-to-left word row.
+                CompositionLocalProvider(
+                    LocalLayoutDirection provides LayoutDirection.Ltr
+                ) {
+                    Text(
+                        text = pronunciation,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                            alpha = if (translated || open) 0.8f else 0.45f
+                        ),
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        }
     }
 }
 
 
 /** The possible translations of the Hebrew word currently open. */
 @Composable
-private fun HebrewWordTranslations(word: String, options: List<String>) {
+private fun HebrewWordTranslations(
+    word: String,
+    pronunciation: String,
+    options: List<String>
+) {
     Surface(
         shape = RoundedCornerShape(10.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
@@ -536,6 +572,13 @@ private fun HebrewWordTranslations(word: String, options: List<String>) {
                     ),
                     color = MaterialTheme.colorScheme.onSurface
                 )
+                if (pronunciation.isNotEmpty()) {
+                    Text(
+                        text = pronunciation,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 Text(
                     text = if (options.size == 1) {
                         "1 translation"
