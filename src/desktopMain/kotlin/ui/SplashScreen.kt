@@ -72,7 +72,7 @@ fun SplashScreen(progress: Float) {
             )
 
             Text(
-                text = "Bible App",
+                text = "Jason Bible",
                 style = MaterialTheme.typography.headlineMedium
             )
 
