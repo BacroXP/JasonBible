@@ -765,6 +765,7 @@ private fun BibleSearchMatchRow(
                             englishText = match.text,
                             greekText = greekText,
                             aligned = interlinearAligned,
+                            strongsLoaded = strongsLoaded,
                             activeNumber = activeForThisVerse?.number,
                             onToggleStudyWord = toggleStudyWord
                         )

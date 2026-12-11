@@ -84,6 +84,20 @@ object StrongsRepository {
 
     fun definition(number: String): StrongsDefinition? = cache?.get(number)
 
+    /**
+     * How a record is said aloud: the transliteration when it has one
+     * (e.g. "'ĕlōhı̄ym" for H430), else the pronunciation guide
+     * ("el-o-heem'"). Empty when the record carries neither.
+     */
+    fun pronunciationOf(definition: StrongsDefinition): String =
+        definition.transliteration.trim().ifEmpty { definition.pronunciation.trim() }
+
+    /** [pronunciationOf] for a loaded [number] — null while the dictionary
+     *  is still parsing, when the number has no entry, or when the entry
+     *  has neither a transliteration nor a pronunciation guide. */
+    fun pronunciationOf(number: String): String? =
+        definition(number)?.let(::pronunciationOf)?.ifEmpty { null }
+
     /** Every loaded definition, for searches over the whole concordance
      *  (the lexicon's number / transliteration / root / word search).
      *  Empty until [ensureLoaded] completes. */
