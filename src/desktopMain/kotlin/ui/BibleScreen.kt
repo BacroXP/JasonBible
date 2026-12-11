@@ -68,9 +68,11 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import data.BibleCatalog
 import data.BibleRepository
 import data.SettingsManager
@@ -238,8 +240,7 @@ fun BibleScreen(
     val testamentSections = remember {
         listOf(
             BibleNavSection("ot", "01", "Old Testament"),
-            BibleNavSection("nt", "02", "New Testament"),
-            BibleNavSection("tr", "03", "Translations")
+            BibleNavSection("nt", "02", "New Testament")
         )
     }
     val rootActiveSectionId = testamentSections
@@ -825,7 +826,8 @@ fun BibleScreen(
                                         BibleSectionRail(
                                             sections = testamentSections,
                                             activeId = rootActiveSectionId,
-                                            onJump = jumpToSection
+                                            onJump = jumpToSection,
+                                            footer = { TranslationSidebarPickers() }
                                         )
                                     }
                                     Column(
@@ -858,9 +860,6 @@ fun BibleScreen(
                                                 SettingsManager.toggleBookStar(book.book)
                                             },
                                             onPlaced = { y -> rootSectionOffsets["nt"] = y }
-                                        )
-                                        TranslationsSection(
-                                            onPlaced = { y -> rootSectionOffsets["tr"] = y }
                                         )
                                         Spacer(Modifier.height(24.dp))
                                     }
@@ -1594,14 +1593,14 @@ internal fun translationLanguageFor(
 
 
 /**
- * "03 Translations" section of the Bible index: choose the language, then the
- * translation the reader opens. It mirrors the Settings screen's Translation
- * section — picking a language also picks that language's first translation,
- * and the active translation is marked gold — so the index can switch Bibles
- * without scrolling back up to the top-bar switcher.
+ * Translation pickers of the Bible index sidebar: the language and the
+ * translation the reader opens, under their own TRANSLATION heading below
+ * the SECTIONS list. Mirrors the Settings screen's Translation section —
+ * picking a language also picks that language's first translation, and the
+ * active translation is marked gold.
  */
 @Composable
-private fun TranslationsSection(onPlaced: (Int) -> Unit) {
+private fun TranslationSidebarPickers() {
     val entries = BibleCatalog.entries
     val languages = entries.map { it.languageName }.distinct().sorted()
     val selectedLanguage = translationLanguageFor(
@@ -1615,28 +1614,29 @@ private fun TranslationsSection(onPlaced: (Int) -> Unit) {
         ?.displayName
 
     Column(
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .onGloballyPositioned { coords ->
-                onPlaced(coords.positionInParent().y.toInt())
-            }
+            .padding(top = 22.dp)
     ) {
-        BibleSectionHeader(
-            number = "03",
-            title = "Translations",
-            subtitle = if (entries.isEmpty()) {
-                "No translations installed"
-            } else {
-                "${entries.size} translations across ${languages.size} languages"
-            }
+        // Drawn like the rail's own SECTIONS heading, so the block reads as
+        // a second group in the sidebar rather than part of the book list.
+        Text(
+            text = "TRANSLATION",
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontFamily = FontFamily.Monospace,
+                letterSpacing = 2.sp,
+                fontWeight = FontWeight.SemiBold
+            ),
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+            modifier = Modifier.padding(start = 8.dp, bottom = 2.dp)
         )
         Column(
             verticalArrangement = Arrangement.spacedBy(2.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
+            TranslationPickerLabel("Language")
             TranslationPickerRow(
-                title = "Language",
                 value = selectedLanguage.ifEmpty { "No translations installed" },
                 options = languages,
                 activeOption = selectedLanguage,
@@ -1646,8 +1646,8 @@ private fun TranslationsSection(onPlaced: (Int) -> Unit) {
                         ?.let { SettingsManager.translation = it.moduleId }
                 }
             )
+            TranslationPickerLabel("Translation")
             TranslationPickerRow(
-                title = "Translation",
                 value = activeTranslation ?: translations.firstOrNull()?.displayName
                     ?: "No translations installed",
                 options = translations.map { it.displayName },
@@ -1662,14 +1662,25 @@ private fun TranslationsSection(onPlaced: (Int) -> Unit) {
 }
 
 
+/** Small caption above a picker in the sidebar's Translation block. */
+@Composable
+private fun TranslationPickerLabel(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 8.dp, top = 4.dp)
+    )
+}
+
+
 /**
- * One dropdown row of the index's Translations section: a two-line label
- * (what is being chosen, and its current value) that opens a scrollable menu
- * of [options], with the active option marked gold like the top-bar switcher.
+ * One compact dropdown row of the sidebar's Translation block: shows the
+ * current value and opens a scrollable menu of [options], with the active
+ * option marked gold like the top-bar switcher. Sized for the narrow rail.
  */
 @Composable
 private fun TranslationPickerRow(
-    title: String,
     value: String,
     options: List<String>,
     activeOption: String?,
@@ -1682,7 +1693,7 @@ private fun TranslationPickerRow(
 
     Box {
         Surface(
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(8.dp),
             color = if (hovered && enabled) {
                 MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
             } else {
@@ -1693,7 +1704,7 @@ private fun TranslationPickerRow(
                 color = if (hovered && enabled) {
                     MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
                 } else {
-                    Color.Transparent
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                 }
             ),
             modifier = Modifier
@@ -1703,30 +1714,25 @@ private fun TranslationPickerRow(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp)
             ) {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (enabled) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
-                ) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = value,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                )
                 Text(
                     text = "\u25BE",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 12.dp)
+                    modifier = Modifier.padding(start = 6.dp)
                 )
             }
         }

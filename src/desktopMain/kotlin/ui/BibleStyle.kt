@@ -515,13 +515,15 @@ internal fun BibleSectionBar(
 /**
  * Numbered section rail beside the Bible index (wide windows only), mirroring
  * the Settings rail: the testament whose heading last passed the top is
- * highlighted gold.
+ * highlighted gold. [footer] draws extra content under the section list
+ * (the index puts its Translation pickers there).
  */
 @Composable
 internal fun BibleSectionRail(
     sections: List<BibleNavSection>,
     activeId: String?,
-    onJump: (String) -> Unit
+    onJump: (String) -> Unit,
+    footer: @Composable () -> Unit = {}
 ) {
     Column(
         verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -583,5 +585,6 @@ internal fun BibleSectionRail(
                 )
             }
         }
+        footer()
     }
 }
