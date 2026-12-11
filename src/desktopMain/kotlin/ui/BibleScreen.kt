@@ -9,6 +9,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.VerticalScrollbar
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -510,6 +511,11 @@ fun BibleScreen(
                     verseScrollState.scrollTo(
                         savedOffset.coerceAtMost(verseScrollState.maxValue)
                     )
+                } else {
+                    // A chapter opened for the first time starts at its
+                    // beginning, so the book title and its progress ring
+                    // are the first thing the reader sees.
+                    verseScrollState.scrollTo(0)
                 }
             }
         }
@@ -911,6 +917,24 @@ fun BibleScreen(
                                 testamentChosen = true
                             }
 
+                            val totalChapters = selectedBook.chapters.size
+                            val readChapters = SettingsManager.readChapterCount(selectedBook.book)
+                            val toggleChapterRead: (Int) -> Unit = { number ->
+                                SettingsManager.setChapterRead(
+                                    selectedBook.book,
+                                    number,
+                                    !SettingsManager.isChapterRead(selectedBook.book, number)
+                                )
+                            }
+                            // The hero (book title + reading-progress ring)
+                            // scrolls away with the chapter; the compact bar
+                            // takes its place once the text has moved up.
+                            val barAlpha by animateFloatAsState(
+                                targetValue = if (verseScrollState.value > 40) 1f else 0f,
+                                animationSpec = tween(durationMillis = 170),
+                                label = "chapter-bar-alpha"
+                            )
+
                             Card(
                                 colors = CardDefaults.cardColors(
                                     containerColor = MaterialTheme.colorScheme.surface
@@ -919,91 +943,147 @@ fun BibleScreen(
                                     .fillMaxWidth()
                                     .weight(1f)
                             ) {
-                                Column(
-                                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                                    modifier = Modifier
-                                        .padding(if (compact) 0.dp else 16.dp)
-                                        .fillMaxSize()
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Column(
-                                            verticalArrangement = Arrangement.spacedBy(3.dp),
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            BibleEyebrow(selectedBook.name.uppercase())
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                            ) {
-                                                SectionNumber("%02d".format(chapter.chapter))
-                                                Text(
-                                                    text = "Chapter ${chapter.chapter}",
-                                                    style = MaterialTheme.typography.headlineSmall,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.weight(1f, fill = false)
-                                                )
-                                            }
-                                        }
-                                        // Mark the chapter on screen read;
-                                        // feeds the Home progress rings and
-                                        // the reading statistics.
-                                        ChapterReadButton(
-                                            read = SettingsManager.isChapterRead(
-                                                selectedBook.book,
-                                                chapter.chapter
-                                            ),
-                                            onToggle = {
-                                                SettingsManager.setChapterRead(
-                                                    selectedBook.book,
-                                                    chapter.chapter,
-                                                    !SettingsManager.isChapterRead(
-                                                        selectedBook.book,
-                                                        chapter.chapter
+                                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                                    // Wide windows read with the chapter list
+                                    // beside the text; narrow ones navigate
+                                    // with the jump strip above the chapter.
+                                    val showChapterRail = maxWidth >= 820.dp
+                                    Row(modifier = Modifier.fillMaxSize()) {
+                                        if (showChapterRail) {
+                                            BookChapterRail(
+                                                book = selectedBook,
+                                                selectedChapter = chapter.chapter,
+                                                showMenu = showBackButton,
+                                                onSelectChapter = goScrub,
+                                                onToggleRead = toggleChapterRead,
+                                                onBackToBook = {
+                                                    SoundManager.play(SoundEvent.Click)
+                                                    goBack()
+                                                },
+                                                onBackToMenu = back
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxHeight()
+                                                    .width(1.dp)
+                                                    .background(
+                                                        MaterialTheme.colorScheme
+                                                            .outlineVariant.copy(alpha = 0.4f)
                                                     )
-                                                )
-                                            }
-                                        )
-                                        ChromeIconButton(
-                                            icon = RibbonIcons.Back,
-                                            description = "Back to the books",
-                                            onClick = {
-                                                SoundManager.play(SoundEvent.Click)
-                                                goBack()
-                                            }
-                                        )
-                                    }
-
-                                    ChapterJumpStrip(
-                                        book = selectedBook,
-                                        chapterNumber = chapter.chapter,
-                                        onPrev = goPrev,
-                                        onNext = goNext,
-                                        onScrub = goScrub,
-                                        onScrollToTop = {
-                                            scope.launch {
-                                                verseScrollState.scrollTo(0)
-                                            }
+                                            )
                                         }
-                                    )
-
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .weight(1f),
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
                                         Column(
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .fillMaxHeight()
-                                                .verticalScroll(verseScrollState),
-                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                                .padding(if (compact) 0.dp else 16.dp)
                                         ) {
+                                            // The bar slot stays reserved so the
+                                            // page never shifts when the bar
+                                            // fades in or out.
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(BIBLE_BAR_HEIGHT)
+                                            ) {
+                                                if (barAlpha > 0.01f) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxSize()
+                                                            .graphicsLayer { alpha = barAlpha }
+                                                    ) {
+                                                        BookReadingBar(
+                                                            title = selectedBook.name,
+                                                            subtitle = "Chapter ${chapter.chapter}",
+                                                            showMenu = showBackButton,
+                                                            onBackToBook = {
+                                                                SoundManager.play(SoundEvent.Click)
+                                                                goBack()
+                                                            },
+                                                            onBackToMenu = back
+                                                        )
+                                                    }
+                                                }
+                                            }
+
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .weight(1f),
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .fillMaxHeight()
+                                                        .verticalScroll(verseScrollState),
+                                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    BookReadingHero(
+                                                        bookName = selectedBook.name,
+                                                        chapterNumber = chapter.chapter,
+                                                        readChapters = readChapters,
+                                                        totalChapters = totalChapters
+                                                    )
+
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                        modifier = Modifier.fillMaxWidth()
+                                                    ) {
+                                                        Column(
+                                                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                                                            modifier = Modifier.weight(1f)
+                                                        ) {
+                                                            BibleEyebrow("CHAPTER")
+                                                            Row(
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                            ) {
+                                                                SectionNumber("%02d".format(chapter.chapter))
+                                                                Text(
+                                                                    text = "Chapter ${chapter.chapter}",
+                                                                    style = MaterialTheme.typography.headlineSmall,
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis,
+                                                                    modifier = Modifier.weight(1f, fill = false)
+                                                                )
+                                                            }
+                                                        }
+                                                        // Mark the chapter on screen read;
+                                                        // feeds the hero ring, the Home
+                                                        // progress rings and the statistics.
+                                                        ChapterReadButton(
+                                                            read = SettingsManager.isChapterRead(
+                                                                selectedBook.book,
+                                                                chapter.chapter
+                                                            ),
+                                                            onToggle = {
+                                                                toggleChapterRead(chapter.chapter)
+                                                            }
+                                                        )
+                                                        ChromeIconButton(
+                                                            icon = RibbonIcons.Back,
+                                                            description = "Back to the books",
+                                                            onClick = {
+                                                                SoundManager.play(SoundEvent.Click)
+                                                                goBack()
+                                                            }
+                                                        )
+                                                    }
+
+                                                    ChapterJumpStrip(
+                                                        book = selectedBook,
+                                                        chapterNumber = chapter.chapter,
+                                                        onPrev = goPrev,
+                                                        onNext = goNext,
+                                                        onScrub = goScrub,
+                                                        onScrollToTop = {
+                                                            scope.launch {
+                                                                verseScrollState.scrollTo(0)
+                                                            }
+                                                        }
+                                                    )
                                             // Interlinear: map this chapter's
                                             // verse numbers to their Greek TR
                                             // text, built ONCE per chapter (not
@@ -1212,13 +1292,15 @@ fun BibleScreen(
                                                     )
                                                 }
                                             }
-                                        }
+                                                }
 
-                                        if (verseScrollState.maxValue > 0) {
-                                            VerticalScrollbar(
-                                                adapter = rememberScrollbarAdapter(verseScrollState),
-                                                modifier = Modifier.fillMaxHeight()
-                                            )
+                                                if (verseScrollState.maxValue > 0) {
+                                                    VerticalScrollbar(
+                                                        adapter = rememberScrollbarAdapter(verseScrollState),
+                                                        modifier = Modifier.fillMaxHeight()
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
