@@ -66,7 +66,7 @@ fun main() = application {
     Window(
         state = windowState,
         onCloseRequest = { quitApp() },
-        title = "Bible App",
+        title = "Jason Bible",
         // Window / taskbar icon on Linux & Windows. Loaded from the bundled
         // `src/desktopMain/resources/icons/Icon.png` (512px master; the
         // Icon-256.png / Icon-512.png siblings and the icon.ico / icon.icns
