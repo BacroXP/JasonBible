@@ -402,112 +402,33 @@ internal fun BibleSectionHeader(
 }
 
 
-/** One numbered pill in the Bible top bar that jumps to its testament. */
-@Composable
-private fun BibleSectionChip(
-    number: String,
-    title: String,
-    active: Boolean,
-    onClick: () -> Unit
-) {
-    val hover = remember { MutableInteractionSource() }
-    val hovered by hover.collectIsHoveredAsState()
-    LaunchedEffect(hovered) {
-        if (hovered) {
-            delay(60.milliseconds)
-            SoundManager.play(SoundEvent.Hover)
-        }
-    }
-    Surface(
-        shape = PillShape,
-        color = when {
-            active -> activeChromeFill()
-            hovered -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
-            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
-        },
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (active) {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
-            } else {
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-            }
-        ),
-        modifier = Modifier
-            .hoverable(hover)
-            .clickable {
-                SoundManager.play(SoundEvent.Click)
-                onClick()
-            }
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-        ) {
-            SectionNumber(number)
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelMedium,
-                color = if (active) {
-                    MaterialTheme.colorScheme.onSurface
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                modifier = Modifier.padding(start = 6.dp)
-            )
-        }
-    }
-}
-
-
 /**
- * Scroll-aware top bar of the Bible index: a book glyph, the page title and
- * the numbered testament chips. Fades in once the hero has scrolled away, so
- * the top of the page stays clean.
+ * Scroll-aware top bar of the Bible index: the book glyph on the left and the
+ * page title centred in the bar. Fades in once the hero has scrolled away, so
+ * the top of the page stays clean; the section jump targets live in the rail.
  */
 @Composable
-internal fun BibleSectionBar(
-    title: String,
-    sections: List<BibleNavSection>,
-    activeId: String?,
-    onJump: (String) -> Unit
-) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
+internal fun BibleSectionBar(title: String) {
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(BIBLE_BAR_HEIGHT)
-            .padding(horizontal = 14.dp)
+            .height(BIBLE_BAR_HEIGHT),
+        contentAlignment = Alignment.Center
     ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface
+        )
         Icon(
             imageVector = RibbonIcons.Bible,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(20.dp)
-        )
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(start = 8.dp)
-        )
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier
-                .weight(1f, fill = false)
-                .horizontalScroll(rememberScrollState())
-                .padding(start = 12.dp)
-        ) {
-            sections.forEach { section ->
-                BibleSectionChip(
-                    number = section.number,
-                    title = section.title,
-                    active = section.id == activeId,
-                    onClick = { onJump(section.id) }
-                )
-            }
-        }
-        Spacer(Modifier.weight(1f))
+                .align(Alignment.CenterStart)
+                .padding(start = 14.dp)
+                .size(20.dp)
+        )
     }
 }
 
