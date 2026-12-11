@@ -25,6 +25,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -34,9 +35,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import data.BibleRepository
 import data.CrossReferences
@@ -61,10 +64,12 @@ import model.Book
  *                  (parallels, OT quotations, thematic links). Derived, not
  *                  curated: nothing is invented when the verse has no
  *                  Strong's tagging.
- *  - Hebrew      — the verse from the bundled Hebrew module word by word.
- *                  Each word is a button; clicking it opens that word's
- *                  possible translations from its concordance entry. Words
- *                  without a match stay visible but dimmed.
+ *  - Hebrew      — the verse from the bundled Hebrew module word by word,
+ *                  right to left. Each word is a button, with how the word
+ *                  is said aloud (its transliteration) written under it;
+ *                  clicking one with a concordance entry opens its possible
+ *                  translations. Words without an entry stay visible but
+ *                  dimmed and inert.
  *
  * The panel is intentionally inline (right under the verse) so the reader
  * never leaves the chapter to look something up.
@@ -144,6 +149,10 @@ internal fun VerseDetailPanel(
     }
     val hebrewOptions = remember(hebrewWords, definitions) {
         HebrewLexicon.translationOptionsForVerse(hebrewWords, definitions)
+    }
+    // How each word is said aloud ("'ĕlōhı̄ym"), shown under the word.
+    val hebrewPronunciations = remember(hebrewWords, definitions) {
+        HebrewLexicon.pronunciationsForVerse(hebrewWords, definitions)
     }
 
     Card(modifier = Modifier.fillMaxWidth()) {
@@ -340,37 +349,41 @@ internal fun VerseDetailPanel(
                 )
 
                 else -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = hebrewText,
-                        style = MaterialTheme.typography.bodyLarge,
-                        textAlign = TextAlign.End,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    PanelHint("Click a word to see how it can be translated.")
                     // One word open at a time; resets when the verse changes
                     // because the card is rebuilt per clicked verse.
                     var openWord by remember(bookNumber, chapterNumber, verseNumber) {
                         mutableStateOf<String?>(null)
                     }
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.fillMaxWidth()
+                    // The verse itself is written as one button per word, in
+                    // reading order. A right-to-left layout direction makes
+                    // the words flow from the right margin, as Hebrew reads.
+                    CompositionLocalProvider(
+                        LocalLayoutDirection provides LayoutDirection.Rtl
                     ) {
-                        hebrewWords.distinct().forEach { word ->
-                            HebrewWordButton(
-                                word = word,
-                                translated = hebrewOptions[word].orEmpty().isNotEmpty(),
-                                open = openWord == word,
-                                onClick = {
-                                    openWord = if (openWord == word) null else word
-                                }
-                            )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            hebrewWords.forEach { word ->
+                                HebrewWordButton(
+                                    word = word,
+                                    pronunciation = hebrewPronunciations[word].orEmpty(),
+                                    translated = hebrewOptions[word]
+                                        .orEmpty()
+                                        .isNotEmpty(),
+                                    open = openWord == word,
+                                    onClick = {
+                                        openWord = if (openWord == word) null else word
+                                    }
+                                )
+                            }
                         }
                     }
                     openWord?.let { word ->
                         HebrewWordTranslations(
                             word = word,
+                            pronunciation = hebrewPronunciations[word].orEmpty(),
                             options = hebrewOptions[word].orEmpty()
                         )
                     }
@@ -453,21 +466,23 @@ private fun PanelDivider() {
 
 
 /**
- * One Hebrew word of the verse as a clickable pill. Words with no
- * concordance entry stay dimmed but remain clickable, so the panel can say
- * why nothing is shown for them.
+ * One Hebrew word of the verse as a pill: the word with how it is said
+ * aloud (its transliteration) underneath. Words with a concordance entry
+ * are clickable and open their translations; words without one stay dimmed
+ * and do nothing when clicked.
  */
 @Composable
 private fun HebrewWordButton(
     word: String,
+    pronunciation: String,
     translated: Boolean,
     open: Boolean,
     onClick: () -> Unit
 ) {
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
-    LaunchedEffect(hovered) {
-        if (hovered) {
+    LaunchedEffect(hovered, translated) {
+        if (hovered && translated) {
             delay(60.milliseconds)
             SoundManager.play(SoundEvent.Hover)
         }
@@ -476,7 +491,8 @@ private fun HebrewWordButton(
         shape = PillShape,
         color = when {
             open -> activeChromeFill()
-            hovered -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+            translated && hovered ->
+                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
             else -> Color.Transparent
         },
         border = BorderStroke(
@@ -489,28 +505,53 @@ private fun HebrewWordButton(
         ),
         modifier = Modifier
             .hoverable(hover)
-            .clickable {
+            .clickable(enabled = translated) {
                 SoundManager.play(SoundEvent.Click)
                 onClick()
             }
     ) {
-        Text(
-            text = word,
-            style = MaterialTheme.typography.bodyMedium,
-            color = if (translated || open) {
-                MaterialTheme.colorScheme.onSurface
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-            },
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(1.dp),
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-        )
+        ) {
+            Text(
+                text = word,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (translated || open) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                }
+            )
+            if (pronunciation.isNotEmpty()) {
+                // Latin transliteration, so keep it left-to-right inside the
+                // right-to-left word row.
+                CompositionLocalProvider(
+                    LocalLayoutDirection provides LayoutDirection.Ltr
+                ) {
+                    Text(
+                        text = pronunciation,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                            alpha = if (translated || open) 0.8f else 0.45f
+                        ),
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        }
     }
 }
 
 
 /** The possible translations of the Hebrew word currently open. */
 @Composable
-private fun HebrewWordTranslations(word: String, options: List<String>) {
+private fun HebrewWordTranslations(
+    word: String,
+    pronunciation: String,
+    options: List<String>
+) {
     Surface(
         shape = RoundedCornerShape(10.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
@@ -531,49 +572,47 @@ private fun HebrewWordTranslations(word: String, options: List<String>) {
                     ),
                     color = MaterialTheme.colorScheme.onSurface
                 )
+                if (pronunciation.isNotEmpty()) {
+                    Text(
+                        text = pronunciation,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 Text(
-                    text = when (options.size) {
-                        0 -> "no concordance entry"
-                        1 -> "1 translation"
-                        else -> "${options.size} translations"
+                    text = if (options.size == 1) {
+                        "1 translation"
+                    } else {
+                        "${options.size} translations"
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary
                 )
             }
-            if (options.isEmpty()) {
-                Text(
-                    text = "This word has no concordance entry, so no " +
-                        "translation options are available.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            } else {
-                Text(
-                    text = "Can be translated as",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    options.forEach { option ->
-                        Surface(
-                            shape = PillShape,
-                            color = activeChromeFill()
-                        ) {
-                            Text(
-                                text = option,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(
-                                    horizontal = 10.dp,
-                                    vertical = 4.dp
-                                )
+            Text(
+                text = "Can be translated as",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                options.forEach { option ->
+                    Surface(
+                        shape = PillShape,
+                        color = activeChromeFill()
+                    ) {
+                        Text(
+                            text = option,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(
+                                horizontal = 10.dp,
+                                vertical = 4.dp
                             )
-                        }
+                        )
                     }
                 }
             }

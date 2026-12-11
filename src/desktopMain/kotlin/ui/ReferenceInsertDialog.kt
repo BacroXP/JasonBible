@@ -495,18 +495,20 @@ private fun ReferencePreviewVerse(
             it.verse == verse.verse
     }
     // Same wrapper the reading views use: tag the token with this verse's
-    // reference before reporting the toggle.
+    // reference before reporting the toggle. Entry-less numbers do nothing.
     val toggleWord: (StrongsToken) -> Unit = { token ->
-        onToggleStudyWord(
-            StudyWordToken(
-                bookNumber = bookNumber,
-                chapter = chapterNumber,
-                verse = verse.verse,
-                word = token.word,
-                number = token.number,
-                parsing = token.parsing
+        if (strongsHasStudyEntry(token.number, strongsLoaded)) {
+            onToggleStudyWord(
+                StudyWordToken(
+                    bookNumber = bookNumber,
+                    chapter = chapterNumber,
+                    verse = verse.verse,
+                    word = token.word,
+                    number = token.number,
+                    parsing = token.parsing
+                )
             )
-        )
+        }
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

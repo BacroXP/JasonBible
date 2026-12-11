@@ -70,6 +70,7 @@ import androidx.compose.ui.draganddrop.DragAndDropTransferable
 import data.BibleCatalog
 import data.NotesRepository
 import data.SettingsManager
+import data.StrongsRepository
 import data.SoundEvent
 import data.SoundManager
 import model.Book
@@ -331,17 +332,21 @@ internal fun VerseRow(
 
     // Shared word-study toggle for the English text, the Greek line and
     // the word-aligned mode: reports which token's panel should open.
+    // Numbers with no concordance entry are dead ends, so their click does
+    // nothing once the dictionary has loaded.
     val toggleStudyWord: (StrongsToken) -> Unit = { token ->
-        onToggleStudyWord(
-            StudyWordToken(
-                bookNumber = bookNumber,
-                chapter = chapterNumber,
-                verse = verseNumber,
-                word = token.word,
-                number = token.number,
-                parsing = token.parsing
+        if (strongsHasStudyEntry(token.number, strongsLoaded)) {
+            onToggleStudyWord(
+                StudyWordToken(
+                    bookNumber = bookNumber,
+                    chapter = chapterNumber,
+                    verse = verseNumber,
+                    word = token.word,
+                    number = token.number,
+                    parsing = token.parsing
+                )
             )
-        )
+        }
     }
 
     val highlightColor = when {
@@ -465,6 +470,7 @@ internal fun VerseRow(
                                 englishText = text,
                                 greekText = greekText,
                                 aligned = interlinearAligned,
+                                strongsLoaded = strongsLoaded,
                                 activeNumber = activeForThisVerse?.number,
                                 onToggleStudyWord = toggleStudyWord,
                                 hoverNumber = hoveredWordNumber,
@@ -837,6 +843,7 @@ private fun InterlinearGreekLine(
 private fun AlignedInterlinear(
     englishTokens: List<StrongsToken>,
     greekTokens: List<StrongsToken>,
+    strongsLoaded: Boolean,
     activeNumber: String?,
     onToggleStudyWord: (StrongsToken) -> Unit
 ) {
@@ -877,6 +884,21 @@ private fun AlignedInterlinear(
                                 activeNumber = activeNumber,
                                 onToggle = onToggleStudyWord
                             )
+                            // How the Greek word is said aloud (the same
+                            // transliteration the word-study panel shows),
+                            // written under the word it belongs to.
+                            if (strongsLoaded) {
+                                StrongsRepository.pronunciationOf(pair.greek.number)?.let {
+                                    Text(
+                                        text = it,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         } else {
                             // English-only word (e.g. an article with no
                             // direct Greek counterpart): dimmed gap.
@@ -925,6 +947,9 @@ internal fun VerseInterlinear(
     englishText: String,
     greekText: String,
     aligned: Boolean,
+    /** Whether the Strong's dictionary is parsed; the word-aligned view
+     *  reads each Greek word's pronunciation from it. */
+    strongsLoaded: Boolean = false,
     activeNumber: String?,
     onToggleStudyWord: (StrongsToken) -> Unit,
     hoverNumber: String? = null,
@@ -937,6 +962,7 @@ internal fun VerseInterlinear(
         AlignedInterlinear(
             englishTokens = englishTokens,
             greekTokens = greekTokens,
+            strongsLoaded = strongsLoaded,
             activeNumber = activeNumber,
             onToggleStudyWord = onToggleStudyWord
         )
