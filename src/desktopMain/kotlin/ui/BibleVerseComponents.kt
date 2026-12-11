@@ -331,17 +331,21 @@ internal fun VerseRow(
 
     // Shared word-study toggle for the English text, the Greek line and
     // the word-aligned mode: reports which token's panel should open.
+    // Numbers with no concordance entry are dead ends, so their click does
+    // nothing once the dictionary has loaded.
     val toggleStudyWord: (StrongsToken) -> Unit = { token ->
-        onToggleStudyWord(
-            StudyWordToken(
-                bookNumber = bookNumber,
-                chapter = chapterNumber,
-                verse = verseNumber,
-                word = token.word,
-                number = token.number,
-                parsing = token.parsing
+        if (strongsHasStudyEntry(token.number, strongsLoaded)) {
+            onToggleStudyWord(
+                StudyWordToken(
+                    bookNumber = bookNumber,
+                    chapter = chapterNumber,
+                    verse = verseNumber,
+                    word = token.word,
+                    number = token.number,
+                    parsing = token.parsing
+                )
             )
-        )
+        }
     }
 
     val highlightColor = when {
