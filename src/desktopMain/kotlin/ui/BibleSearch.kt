@@ -629,18 +629,20 @@ private fun BibleSearchMatchRow(
 
     // Shared word-study toggle for the English text and the Greek line:
     // reports which token's panel should open (tagged with this match's
-    // reference, like VerseRow's wrapper).
+    // reference, like VerseRow's wrapper). Entry-less numbers do nothing.
     val toggleStudyWord: (StrongsToken) -> Unit = { token ->
-        onToggleStudyWord(
-            StudyWordToken(
-                bookNumber = match.book.book,
-                chapter = match.chapter,
-                verse = match.verse,
-                word = token.word,
-                number = token.number,
-                parsing = token.parsing
+        if (strongsHasStudyEntry(token.number, strongsLoaded)) {
+            onToggleStudyWord(
+                StudyWordToken(
+                    bookNumber = match.book.book,
+                    chapter = match.chapter,
+                    verse = match.verse,
+                    word = token.word,
+                    number = token.number,
+                    parsing = token.parsing
+                )
             )
-        )
+        }
     }
 
     val hoverSource = remember { MutableInteractionSource() }
