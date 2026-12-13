@@ -183,7 +183,7 @@ internal class NoteVisualTransformation(
     enum class BlockKind {
         HEADING1, HEADING2, HEADING3, HEADING4, HEADING5, HEADING6,
         BULLET, NUMBERED, QUOTE, QUOTE_BULLET, QUOTE_NUMBERED,
-        COLORED_QUOTE, REFERENCE, PARAGRAPH, RTL_LINE, LTR_LINE
+        REFERENCE, PARAGRAPH, RTL_LINE, LTR_LINE
     }
 
     data class LineAnalysis(
@@ -191,25 +191,14 @@ internal class NoteVisualTransformation(
         val hiddenLen: Int,
         val quoteDepth: Int = 0,
         /**
-         * Hex string for COLORED_QUOTE lines (e.g. `"#FFD54F"`),
-         * empty string for every other line kind (default). Making
-         * the field non-nullable means consumers in
-         * `applyColoredQuoteStyles` and elsewhere can pass it
-         * straight to `colorFromHex(hex: String)` without an
-         * `?: ""` dance; an empty hex falls through
-         * `colorFromHex` to `null` and lands on the primary-color
-         * fallback via `?: palette.primary`.
+         * Every `"words"[#hex]` highlight of the line, in source order
+         * and relative to the line's content start (after any hidden
+         * `# ` / `- ` / direction prefix). A line can carry several
+         * marks, and a mark can sit in the middle of a sentence. Pass 3
+         * hides each mark's markers and paints a band behind its words
+         * only. Empty for lines without highlights.
          */
-        val quoteColorHex: String = "",
-        /**
-         * For COLORED_QUOTE lines — byte-length of the inner text
-         * captured by `coloredQuoteRegex` group 1 (the part between the
-         * two literal `"` quotes). Drives the colored-span width in
-         * `applyColoredQuoteStyles` and the span decomposition in Pass 3
-         * where the closing `"…"[#hex]` markup is stripped from the
-         * displayed text. Stays at 0 for all other line kinds.
-         */
-        val innerTextLength: Int = 0,
+        val colorSpans: List<ColorSpan> = emptyList(),
         val isReferenceLine: Boolean = false,
         /**
          * For REFERENCE lines — display length of the "Book C:V" chip
@@ -331,332 +320,12 @@ internal class NoteVisualTransformation(
             // them. Whole-line REFERENCE lines record their chip directly.
             val lineChipRanges = mutableListOf<IntRange>()
             val lineNoteLinkChipRanges = mutableListOf<IntRange>()
+            // Display ranges of this line's highlight bands (words plus the
+            // hex colour). Applied after the line styles so the band sits
+            // under the text and covers only the marked words.
+            val lineColorBands = mutableListOf<Pair<IntRange, String>>()
 
-            if (analysis.kind == BlockKind.COLORED_QUOTE) {
-                // Colored quotes have a decorative wrapper of the form
-                // `"inner"[#hex]trailing` in source. The wrapper has to
-                // be fully stripped from rendering so the trailing text
-                // hugs the colored text without a horizontal gap;
-                // Compose's font-metric width applies to transparent
-                // chars too, so Color.Transparent isn't enough.
-                //
-                // The strip is bimodal: 1 char of opener at the start,
-                // 1 + bracketLen chars of closer+bracket in the MIDDLE
-                // of the source line. The standard `delta = hiddenLen`
-                // model can only hide a contiguous prefix or suffix,
-                // so emit FOUR MappingSpans per COLORED_QUOTE line
-                // instead — opener (zero-width), inner text (identity),
-                // gap (zero-width), trailing (identity, optional).
-                // The NoteOffsetMapping binary search handles this
-                // naturally; both endpoints of the gap converge on
-                // `transformedStart = visibleStartInOut + innerTextLength`
-                // so cursor positions round-trip cleanly between source
-                // and display coordinates.
-                val rawLine = source.substring(lineStart, lineEnd)
-                val cqMatch = coloredQuoteRegex.matchEntire(rawLine)
-                val cqInnerText = cqMatch?.groupValues?.getOrNull(1).orEmpty()
-                val cqHex = cqMatch?.groupValues?.getOrNull(2).orEmpty()
-                val cqTrailing = cqMatch?.groupValues?.getOrNull(3).orEmpty()
-                val bracketLen = if (cqHex.isNotEmpty()) "[#$cqHex]".length else 0
-
-                // The trailing part can itself carry inline chips (the
-                // citation autocomplete writes `"verse"[#hex] $Book&C&V`),
-                // so the visible text is built incrementally below — the
-                // chip spans replace the raw `$Book&C&V` with its display
-                // form, making the raw concatenation shorter than the
-                // appended text. [display] mirrors exactly what lands in
-                // [out] so the line-style span below stays in bounds.
-                val display = StringBuilder(cqInnerText.length + cqTrailing.length + 16)
-                visibleStartInOut = out.length
-                out.append(cqInnerText)
-                display.append(cqInnerText)
-
-                val openerSrcEnd = lineStart + 1
-                val innerSrcEnd = openerSrcEnd + cqInnerText.length
-                val gapSrcEnd = innerSrcEnd + 1 + bracketLen
-
-                // Span 1: opening `"` → zero display chars
-                ranges.add(
-                    MappingSpan(
-                        originalStart = lineStart,
-                        originalEnd = openerSrcEnd,
-                        transformedStart = visibleStartInOut,
-                        transformedEnd = visibleStartInOut,
-                        delta = 1
-                    )
-                )
-                // Span 2: inner text
-                ranges.add(
-                    MappingSpan(
-                        originalStart = openerSrcEnd,
-                        originalEnd = innerSrcEnd,
-                        transformedStart = visibleStartInOut,
-                        transformedEnd = visibleStartInOut + cqInnerText.length,
-                        delta = 0
-                    )
-                )
-                // Span 3: closing `"` + `[#hex]` → zero display chars
-                ranges.add(
-                    MappingSpan(
-                        originalStart = innerSrcEnd,
-                        originalEnd = gapSrcEnd,
-                        transformedStart = visibleStartInOut + cqInnerText.length,
-                        transformedEnd = visibleStartInOut + cqInnerText.length,
-                        delta = 1 + bracketLen
-                    )
-                )
-                // Span 4: the trailing text, walked for inline reference /
-                // media chips (`$Book&C&V`, `@service:…`) — each token is
-                // replaced by its chip display with the same zero-width /
-                // 1:1 separator mapping scheme as the standard-flow inline
-                // chips below, so cursor / tap offsets round-trip and the
-                // pill is painted over the chip range. With no tokens this
-                // emits exactly the old single identity span.
-                //
-                // The trailing capture's leading whitespace is consumed by
-                // the regex's `\s*` (NOT part of group 3), so the group's
-                // source start is NOT `gapSrcEnd` — it sits after that
-                // whitespace. Resolve the group's true position in the raw
-                // line so inline chips inside it map to the correct source
-                // offsets (otherwise a media token's first character maps
-                // to the consumed space and tap/hover misses the token).
-                val trailBase = (lineStart + rawLine.indexOf(cqTrailing, gapSrcEnd - lineStart))
-                    .coerceIn(gapSrcEnd, lineEnd)
-                val trailTokens = ArrayList<Triple<Int, Int, Any>>(4)
-                findReferenceTokens(cqTrailing)
-                    .forEach { trailTokens.add(Triple(it.sourceStart, it.sourceEnd, it)) }
-                findMediaReferenceTokens(cqTrailing)
-                    .forEach { trailTokens.add(Triple(it.sourceStart, it.sourceEnd, it)) }
-                findNoteLinkTokens(cqTrailing)
-                    .forEach { trailTokens.add(Triple(it.sourceStart, it.sourceEnd, it)) }
-                trailTokens.sortBy { it.first }
-                var trailSrcAbs = 0
-                var dst = visibleStartInOut + cqInnerText.length
-                // The whitespace the regex consumed between `[#hex]` and
-                // the trailing text used to fall through EVERY mapping
-                // span and was never displayed, gluing the trailing note
-                // onto the coloured phrase ("verseLukas 3:16"). Show the
-                // gap as exactly one space and cover the source range so
-                // cursor offsets inside it round-trip.
-                val gapWhitespace = source.substring(gapSrcEnd, trailBase)
-                if (gapWhitespace.isNotEmpty()) {
-                    out.append(' ')
-                    display.append(' ')
-                    ranges.add(
-                        MappingSpan(
-                            originalStart = gapSrcEnd,
-                            originalEnd = trailBase,
-                            transformedStart = dst,
-                            transformedEnd = dst + 1,
-                            delta = gapWhitespace.length - 1
-                        )
-                    )
-                    dst += 1
-                }
-                fun emitTrailPlain(fromAbs: Int, toAbs: Int) {
-                    if (toAbs <= fromAbs) return
-                    val plain = cqTrailing.substring(fromAbs, toAbs)
-                    out.append(plain)
-                    display.append(plain)
-                    ranges.add(
-                        MappingSpan(
-                            originalStart = trailBase + fromAbs,
-                            originalEnd = trailBase + toAbs,
-                            transformedStart = dst,
-                            transformedEnd = dst + plain.length,
-                            delta = 0
-                        )
-                    )
-                    dst += plain.length
-                }
-                for ((tStart, tEnd, token) in trailTokens) {
-                    emitTrailPlain(trailSrcAbs, tStart)
-                    val chipStart = dst
-                    when (token) {
-                        is ReferenceToken -> {
-                            // Hidden `$` before the book name (zero-width).
-                            ranges.add(
-                                MappingSpan(
-                                    trailBase + tStart,
-                                    trailBase + tStart + 1,
-                                    dst,
-                                    dst,
-                                    delta = 1
-                                )
-                            )
-                            // Book name (identity).
-                            out.append(token.book)
-                            display.append(token.book)
-                            ranges.add(
-                                MappingSpan(
-                                    trailBase + tStart + 1,
-                                    trailBase + tStart + 1 + token.book.length,
-                                    dst,
-                                    dst + token.book.length,
-                                    delta = 0
-                                )
-                            )
-                            dst += token.book.length
-                            var src = tStart + 1 + token.book.length
-                            // `&C` → ` C` (1:1 separator substitution).
-                            if (token.chapter != null) {
-                                out.append(' ')
-                                display.append(' ')
-                                ranges.add(
-                                    MappingSpan(
-                                        trailBase + src,
-                                        trailBase + src + 1,
-                                        dst,
-                                        dst + 1,
-                                        delta = 0
-                                    )
-                                )
-                                src += 1
-                                dst += 1
-                                val digits = token.chapter.toString()
-                                out.append(digits)
-                                display.append(digits)
-                                ranges.add(
-                                    MappingSpan(
-                                        trailBase + src,
-                                        trailBase + src + digits.length,
-                                        dst,
-                                        dst + digits.length,
-                                        delta = 0
-                                    )
-                                )
-                                src += digits.length
-                                dst += digits.length
-                            }
-                            // `&V` → `:V`, plus the resolved range suffix
-                            // `-E` / `-C2:E` (the raw suffix's delta
-                            // absorbs the length difference).
-                            if (token.verse != null) {
-                                out.append(':')
-                                display.append(':')
-                                ranges.add(
-                                    MappingSpan(
-                                        trailBase + src,
-                                        trailBase + src + 1,
-                                        dst,
-                                        dst + 1,
-                                        delta = 0
-                                    )
-                                )
-                                src += 1
-                                dst += 1
-                                val digits = token.verse.toString()
-                                out.append(digits)
-                                display.append(digits)
-                                ranges.add(
-                                    MappingSpan(
-                                        trailBase + src,
-                                        trailBase + src + digits.length,
-                                        dst,
-                                        dst + digits.length,
-                                        delta = 0
-                                    )
-                                )
-                                src += digits.length
-                                dst += digits.length
-                                if (token.endVerse != null) {
-                                    val cross = token.endChapter != null &&
-                                        token.endChapter != token.chapter
-                                    val suffixSrcLen = tEnd - src
-                                    val suffixDstLen = 1 +
-                                        (if (cross) token.endChapter.toString().length + 1 else 0) +
-                                        token.endVerse.toString().length
-                                    out.append('-')
-                                    display.append('-')
-                                    if (cross) {
-                                        out.append(token.endChapter.toString())
-                                        display.append(token.endChapter.toString())
-                                        out.append(':')
-                                        display.append(':')
-                                    }
-                                    out.append(token.endVerse.toString())
-                                    display.append(token.endVerse.toString())
-                                    ranges.add(
-                                        MappingSpan(
-                                            trailBase + src,
-                                            trailBase + src + suffixSrcLen,
-                                            dst,
-                                            dst + suffixDstLen,
-                                            delta = suffixSrcLen - suffixDstLen
-                                        )
-                                    )
-                                    dst += suffixDstLen
-                                }
-                            }
-                            lineChipRanges.add(chipStart until dst)
-                        }
-
-                        is MediaReferenceToken -> {
-                            val chipText = mediaChipText(token)
-                            out.append(chipText)
-                            display.append(chipText)
-                            ranges.add(
-                                MappingSpan(
-                                    trailBase + tStart,
-                                    trailBase + tEnd,
-                                    dst,
-                                    dst + chipText.length,
-                                    delta = (tEnd - tStart) - chipText.length,
-                                    clampToOriginal = true
-                                )
-                            )
-                            dst += chipText.length
-                            lineChipRanges.add(chipStart until dst)
-                        }
-
-                        is NoteLinkToken -> {
-                            // `[[Title]]` → the title as a chip: both
-                            // bracket pairs hide behind zero-width
-                            // spans, the title renders verbatim, and the
-                            // range is recorded for the tertiary pill + 
-                            // tap hit-testing.
-                            val chipStart = dst
-                            ranges.add(
-                                MappingSpan(
-                                    trailBase + tStart,
-                                    trailBase + tStart + 2,
-                                    dst,
-                                    dst,
-                                    delta = 2
-                                )
-                            )
-                            out.append(token.title)
-                            display.append(token.title)
-                            ranges.add(
-                                MappingSpan(
-                                    trailBase + tStart + 2,
-                                    trailBase + tStart + 2 + token.title.length,
-                                    dst,
-                                    dst + token.title.length,
-                                    delta = 0
-                                )
-                            )
-                            dst += token.title.length
-                            ranges.add(
-                                MappingSpan(
-                                    trailBase + tStart + 2 + token.title.length,
-                                    trailBase + tEnd,
-                                    dst,
-                                    dst,
-                                    delta = 2
-                                )
-                            )
-                            lineChipRanges.add(chipStart until dst)
-                            lineNoteLinkChipRanges.add(chipStart until dst)
-                        }
-
-                        else -> Unit
-                    }
-                    trailSrcAbs = tEnd
-                }
-                emitTrailPlain(trailSrcAbs, cqTrailing.length)
-                visibleText = display.toString()
-            } else if (analysis.kind == BlockKind.REFERENCE) {
+            if (analysis.kind == BlockKind.REFERENCE) {
                 // Reference lines are whole-line scaffolds of the form
                 // `$Book$C$V Label` (chapter and verse optional). The `$`
                 // markers are dropped from the display entirely and
@@ -884,21 +553,18 @@ internal class NoteVisualTransformation(
                 }
             } else {
                 // Standard flow: optional synthesised list-marker prefix
-                // (`1. ` / `• `) PLUS prefix-stripped visibleText. The
-                // mapping spans cover the whole line; the standard
-                // `delta = hiddenLen` formula in NoteOffsetMapping
-                // handles the prefix-hide.
+                // (`1. ` / `• `) PLUS prefix-stripped visible text.
                 //
-                // Inline Bible references (`$Book$C$V` tokens embedded in
-                // a sentence, ending at a space) are rendered as chips:
-                // the `$` markers are hidden and the separators
-                // substituted with a space / colon — exactly like a
-                // whole-line REFERENCE — so "Read $Lukas$3$16 today"
-                // displays as "Read Lukas 3:16 today" with a pill around
-                // "Lukas 3:16". Cursor / selection / tap offsets still
-                // round-trip because every hidden marker is a
-                // zero-width MappingSpan and each substituted separator
-                // is a 1:1 span.
+                // Two kinds of inline markup are stripped here:
+                //   * `$Book$C$V` chips — the `$` markers become zero-width
+                //     MappingSpans and the separators become a space / colon;
+                //   * `"words"[#hex]` highlights — the quotes and the
+                //     `[#hex]` marker hide the same way, and the marked words
+                //     get a background band. A line can carry several marks
+                //     and a mark can sit inside a sentence, so the line is
+                //     walked segment by segment.
+                // Every hidden marker is a zero-width span, so cursor,
+                // selection and tap offsets round-trip.
                 val visibleStartInSource = lineStart + analysis.hiddenLen
                 val rawContent = if (visibleStartInSource < lineEnd) {
                     source.substring(visibleStartInSource, lineEnd)
@@ -910,7 +576,9 @@ internal class NoteVisualTransformation(
                 val mediaTokens = findMediaReferenceTokens(rawContent)
                 val noteLinkTokens = findNoteLinkTokens(rawContent)
 
-                if (inlineTokens.isEmpty() && mediaTokens.isEmpty() && noteLinkTokens.isEmpty()) {
+                if (inlineTokens.isEmpty() && mediaTokens.isEmpty() &&
+                    noteLinkTokens.isEmpty() && analysis.colorSpans.isEmpty()
+                ) {
                     visibleText = rawContent
                     out.append(visibleText)
                     ranges.add(
@@ -941,7 +609,6 @@ internal class NoteVisualTransformation(
                     )
 
                     val display = StringBuilder()
-                    var srcAbs = visibleStartInSource
                     var dst = visibleStartInOut + prependedLen
 
                     // Emit a plain-text identity span for [fromAbs, toAbs).
@@ -961,28 +628,12 @@ internal class NoteVisualTransformation(
                         dst += plain.length
                     }
 
-                    // Inline chips in SOURCE order: Bible and media tokens
-                    // can interleave in one line ("See @youtube:X and
-                    // $Lukas$3$16"), and every chip must emit its mapping
-                    // spans at ascending source positions. Merge both token
-                    // lists and walk the union once.
-                    val mergedTokens =
-                        ArrayList<Triple<Int, Int, Any>>(
-                            inlineTokens.size + mediaTokens.size + noteLinkTokens.size
-                        )
-                    inlineTokens.forEach { mergedTokens.add(Triple(it.sourceStart, it.sourceEnd, it)) }
-                    mediaTokens.forEach { mergedTokens.add(Triple(it.sourceStart, it.sourceEnd, it)) }
-                    noteLinkTokens.forEach { mergedTokens.add(Triple(it.sourceStart, it.sourceEnd, it)) }
-                    mergedTokens.sortBy { it.first }
-
-                    for ((tokenStartRel, tokenEndRel, token) in mergedTokens) {
-                        val tStart = tokenStartRel + visibleStartInSource
-                        val tEnd = tokenEndRel + visibleStartInSource
-                        emitPlain(srcAbs, tStart)
-
+                    // Emit one inline chip (`$Book&C&V`, `@service:…` or
+                    // `[[Title]]`) at display offset [dst].
+                    fun emitChip(tStart: Int, tEnd: Int, token: Any) {
+                        val chipStart = dst
                         when (token) {
                             is ReferenceToken -> {
-                                val chipStart = dst
                                 // Hidden `$` before the book name (zero-width).
                                 ranges.add(MappingSpan(tStart, tStart + 1, dst, dst, delta = 1))
                                 // Book name (identity).
@@ -998,7 +649,7 @@ internal class NoteVisualTransformation(
                                 )
                                 dst += token.book.length
                                 var src = tStart + 1 + token.book.length
-                                // `$C` → ` C` (1:1 separator substitution).
+                                // `&C` → ` C` (1:1 separator substitution).
                                 if (token.chapter != null) {
                                     display.append(' ')
                                     ranges.add(MappingSpan(src, src + 1, dst, dst + 1, delta = 0))
@@ -1012,7 +663,7 @@ internal class NoteVisualTransformation(
                                     src += digits.length
                                     dst += digits.length
                                 }
-                                // `$V` → `:V`.
+                                // `&V` → `:V`, plus the resolved range suffix.
                                 if (token.verse != null) {
                                     display.append(':')
                                     ranges.add(MappingSpan(src, src + 1, dst, dst + 1, delta = 0))
@@ -1031,10 +682,7 @@ internal class NoteVisualTransformation(
                                     // between the verse digits and
                                     // [token.sourceEnd]; one MappingSpan
                                     // covers it, its delta absorbing the
-                                    // display length difference. (The inline
-                                    // scanner only consumes ranges that
-                                    // resolve, so `token.endVerse != null`
-                                    // implies a valid suffix here.)
+                                    // display length difference.
                                     if (token.endVerse != null) {
                                         val cross = token.endChapter != null &&
                                             token.endChapter != token.chapter
@@ -1067,15 +715,9 @@ internal class NoteVisualTransformation(
                                 // `@service:content` → a synthesized chip.
                                 // With a known title the chip shows just the
                                 // title and may be LONGER than the source
-                                // token; without one it falls back to the
-                                // bounded service+id text. Either way the
-                                // whole token hides behind one span whose
-                                // delta absorbs the length difference and
-                                // whose clampToOriginal keeps every tap /
-                                // caret inside the chip mapped back into the
-                                // token's source range (see
-                                // [NoteOffsetMapping.transformedToOriginal]).
-                                val chipStart = dst
+                                // token; the span's clampToOriginal keeps
+                                // every tap / caret inside the chip mapped
+                                // back into the token's source range.
                                 val chipText = mediaChipText(token)
                                 display.append(chipText)
                                 ranges.add(
@@ -1095,10 +737,9 @@ internal class NoteVisualTransformation(
                             is NoteLinkToken -> {
                                 // `[[Title]]` → the title as a chip: both
                                 // bracket pairs hide behind zero-width
-                                // spans, the title renders verbatim, and
-                                // the range is recorded for the tertiary
-                                // pill + tap hit-testing.
-                                val chipStart = dst
+                                // spans, the title renders verbatim, and the
+                                // range is recorded for the tertiary pill +
+                                // tap hit-testing.
                                 ranges.add(MappingSpan(tStart, tStart + 2, dst, dst, delta = 2))
                                 display.append(token.title)
                                 ranges.add(
@@ -1126,9 +767,84 @@ internal class NoteVisualTransformation(
 
                             else -> Unit
                         }
-                        srcAbs = tEnd
                     }
-                    emitPlain(srcAbs, lineEnd)
+
+                    // Emit [fromAbs, toAbs) with every inline chip
+                    // (`$Book&C&V`, `@service:…`, `[[Title]]`) replaced by
+                    // its display text. Tokens are scanned on the slice, so a
+                    // chip inside a highlighted phrase still renders and
+                    // stays clickable.
+                    fun emitChips(fromAbs: Int, toAbs: Int) {
+                        if (toAbs <= fromAbs) return
+                        val slice = source.substring(fromAbs, toAbs)
+                        val tokens = ArrayList<Triple<Int, Int, Any>>(4)
+                        findReferenceTokens(slice)
+                            .forEach { tokens.add(Triple(it.sourceStart, it.sourceEnd, it)) }
+                        findMediaReferenceTokens(slice)
+                            .forEach { tokens.add(Triple(it.sourceStart, it.sourceEnd, it)) }
+                        findNoteLinkTokens(slice)
+                            .forEach { tokens.add(Triple(it.sourceStart, it.sourceEnd, it)) }
+                        tokens.sortBy { it.first }
+                        var pos = 0
+                        for ((tokenStartRel, tokenEndRel, token) in tokens) {
+                            emitPlain(fromAbs + pos, fromAbs + tokenStartRel)
+                            emitChip(fromAbs + tokenStartRel, fromAbs + tokenEndRel, token)
+                            pos = tokenEndRel
+                        }
+                        emitPlain(fromAbs + pos, toAbs)
+                    }
+
+                    if (analysis.colorSpans.isEmpty()) {
+                        emitChips(visibleStartInSource, lineEnd)
+                    } else {
+                        // Walk the line mark by mark: plain text, opening
+                        // quote (hidden), marked words, closing quote plus
+                        // `[#hex]` (hidden), plain text, …  Each marked
+                        // run gets one background band.
+                        var pos = visibleStartInSource
+                        for (span in analysis.colorSpans) {
+                            val openAbs = (visibleStartInSource + span.openStart)
+                                .coerceIn(visibleStartInSource, lineEnd)
+                            val innerAbs = (visibleStartInSource + span.innerStart)
+                                .coerceIn(openAbs, lineEnd)
+                            val innerEndAbs = (visibleStartInSource + span.innerEnd)
+                                .coerceIn(innerAbs, lineEnd)
+                            val closeEndAbs = (visibleStartInSource + span.closeEnd)
+                                .coerceIn(innerEndAbs, lineEnd)
+                            if (openAbs < pos) continue
+                            emitChips(pos, openAbs)
+                            // The opening quote hides.
+                            val openEndAbs = (openAbs + 1).coerceAtMost(lineEnd)
+                            ranges.add(
+                                MappingSpan(
+                                    originalStart = openAbs,
+                                    originalEnd = openEndAbs,
+                                    transformedStart = dst,
+                                    transformedEnd = dst,
+                                    delta = openEndAbs - openAbs
+                                )
+                            )
+                            val bandStart = dst
+                            emitChips(innerAbs, innerEndAbs)
+                            if (dst > bandStart) {
+                                lineColorBands.add(bandStart until dst to span.hex)
+                            }
+                            // The closing quote and the `[#hex]` marker hide.
+                            if (closeEndAbs > innerEndAbs) {
+                                ranges.add(
+                                    MappingSpan(
+                                        originalStart = innerEndAbs,
+                                        originalEnd = closeEndAbs,
+                                        transformedStart = dst,
+                                        transformedEnd = dst,
+                                        delta = closeEndAbs - innerEndAbs
+                                    )
+                                )
+                            }
+                            pos = closeEndAbs
+                        }
+                        emitChips(pos, lineEnd)
+                    }
 
                     visibleText = display.toString()
                     out.append(visibleText)
@@ -1137,6 +853,20 @@ internal class NoteVisualTransformation(
 
             // Style applied over the line's full visible span (prefix + content).
             applyLineStyles(out, visibleStartInOut, prepended + visibleText, analysis)
+
+            // Highlight bands: a soft colour wash behind each marked run
+            // only, with the normal ink colour on top. Applied after the
+            // line styles so the words stay readable in both themes.
+            if (lineColorBands.isNotEmpty()) {
+                lineColorBands.forEach { (range, hex) ->
+                    val color = colorFromHex(hex) ?: palette.primary
+                    out.addStyle(
+                        SpanStyle(background = color.copy(alpha = 0.38f), color = palette.onSurface),
+                        range.first,
+                        range.last + 1
+                    )
+                }
+            }
 
             // Inline reference chips: bold-primary text over the chip's
             // display range, applied AFTER the line's base styles so the
@@ -1221,6 +951,16 @@ internal class NoteVisualTransformation(
             )
         }
 
+        // Highlight marks are orthogonal to the block kind: a heading, a
+        // bullet and a plain paragraph can all carry them. Attach them to
+        // whatever [classifyLine] returns, relative to the content start.
+        val base = classifyLine(raw)
+        val spans = findColorSpans(raw.substring(base.hiddenLen))
+        return if (spans.isEmpty()) base else base.copy(colorSpans = spans)
+    }
+
+    /** Block kind of a line, without looking at highlight marks. */
+    private fun classifyLine(raw: String): LineAnalysis {
         // Headings: `# ` through `###### ` (Word's Heading 1–6).
         headingPrefixRegex.find(raw)?.takeIf { it.range.first == 0 }?.let { match ->
             val kind = when (match.value.count { it == '#' }) {
@@ -1306,17 +1046,6 @@ internal class NoteVisualTransformation(
             )
         }
 
-        coloredQuoteRegex.matchEntire(raw)?.let { match ->
-            val innerText = match.groupValues[1]
-            val hex = match.groupValues[2]
-            return LineAnalysis(
-                kind = BlockKind.COLORED_QUOTE,
-                hiddenLen = 0,
-                quoteColorHex = hex,
-                innerTextLength = innerText.length
-            )
-        }
-
         return LineAnalysis(BlockKind.PARAGRAPH, hiddenLen = 0)
     }
 
@@ -1333,44 +1062,11 @@ internal class NoteVisualTransformation(
         spanFor(analysis)?.let { builder.addStyle(it, visibleStart, visibleEnd) }
 
         when (analysis.kind) {
-            BlockKind.COLORED_QUOTE -> applyColoredQuoteStyles(builder, visibleStart, visibleText, analysis)
             BlockKind.REFERENCE -> applyReferenceStyles(builder, visibleStart, visibleText, analysis)
             else -> { /* nothing */ }
         }
 
         applyInlineEmphasis(builder, visibleText, visibleStart)
-    }
-
-    /**
-     * Apply the hex colour span to the inner text of a colored quote
-     * line. The visibleText passed in is already the stripped form (the
-     * `"…"[#hex]` wrapper has been removed by the COLORED_QUOTE branch
-     * in `filter`), so the inner text occupies the entire `visibleText`
-     * up to `analysis.innerTextLength` bytes; any trailing text after
-     * that is plain. No `Color.Transparent` spans are emitted here —
-     * they're unnecessary because the decorative chars aren't in the
-     * displayed text anymore.
-     */
-    private fun applyColoredQuoteStyles(
-        builder: AnnotatedString.Builder,
-        visibleStart: Int,
-        visibleText: String,
-        analysis: LineAnalysis
-    ) {
-        val innerLen = analysis.innerTextLength
-        if (innerLen == 0 || visibleText.length < innerLen) return
-
-        // `quoteColorHex` is non-nullable on LineAnalysis (defaults to ""
-        // for non-COLORED_QUOTE lines), so this passes straight through
-        // to `colorFromHex` without a coalesce dance. An empty hex
-        // returns null from `colorFromHex` and falls through to the
-        // primary-color fallback via the `?:` below.
-        val color = colorFromHex(analysis.quoteColorHex) ?: palette.primary
-        builder.addStyle(
-            SpanStyle(color = color),
-            visibleStart,
-            visibleStart + innerLen
-        )
     }
 
     /**
@@ -1426,7 +1122,6 @@ internal class NoteVisualTransformation(
             fontWeight = FontWeight.SemiBold,
             fontSize = (16 * fontScale).sp
         )
-        BlockKind.COLORED_QUOTE -> SpanStyle(fontStyle = FontStyle.Italic, fontSize = (16 * fontScale).sp, color = palette.onSurface)
         // Base look for REFERENCE lines. The chip styling itself (bold
         // primary text on a soft primary background) is applied over the
         // "Book C:V" portion only by `applyReferenceStyles`; this keeps
@@ -1477,12 +1172,6 @@ internal class NoteVisualTransformation(
             BlockKind.HEADING6 -> style(18f)
             BlockKind.QUOTE -> style(21f)
             BlockKind.QUOTE_BULLET, BlockKind.QUOTE_NUMBERED -> style(21f)
-            BlockKind.COLORED_QUOTE -> ParagraphStyle(
-                lineHeight = (21 * fontScale).sp,
-                textIndent = TextIndent(firstLine = 24.sp, restLine = 24.sp),
-                textDirection = dir,
-                textAlign = align
-            )
             BlockKind.REFERENCE -> ParagraphStyle(
                 lineHeight = (20 * fontScale).sp,
                 textIndent = TextIndent(firstLine = 0.sp, restLine = 0.sp),
