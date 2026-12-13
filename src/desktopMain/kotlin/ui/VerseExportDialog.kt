@@ -27,10 +27,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,7 +57,8 @@ internal data class VerseExportSeed(
     val verses: List<CardVerse>,
     val startIndex: Int = 0,
     val endIndex: Int = (verses.size - 1).coerceAtLeast(0),
-    val translationName: String? = VerseCardExporter.activeTranslationName()
+    val translationName: String? = VerseCardExporter.activeTranslationName(),
+    val translationLanguage: String? = VerseCardExporter.activeLanguageName()
 ) {
     val selectedVerses: List<CardVerse>
         get() {
@@ -67,16 +71,24 @@ internal data class VerseExportSeed(
 
 
 /**
- * Export dialog shared by the Bible reader and the notes editor: pick one
- * of the four stylish card designs (or the plain one), narrow the verse
- * range, then save a postcard PNG or a PowerPoint deck.
+ * Export dialog shared by the Bible reader and the notes editor: pick how
+ * much text the card shows (the verse, the Greek / Hebrew original, or the
+ * original with every tagged translation), choose a card design, narrow
+ * the verse range, then save a postcard PNG or a PowerPoint deck.
  */
 @Composable
 internal fun VerseExportDialog(
     seed: VerseExportSeed,
     onDismiss: () -> Unit
 ) {
-    var style by remember { mutableStateOf(VerseCardStyle.CLASSIC) }
+    var style by remember { mutableStateOf(VerseCardStyle.JASON) }
+    var variant by remember(seed) { mutableStateOf(VerseCardVariant.VERSE_ONLY) }
+    // Original-language words, loaded in the background when a variant
+    // that shows them is chosen (module parses are slow on first use).
+    var originals by remember(seed) {
+        mutableStateOf<Map<String, List<OriginalWord>>>(emptyMap())
+    }
+    var loadingWords by remember(seed) { mutableStateOf(false) }
     var startIndex by remember(seed) {
         mutableStateOf(seed.startIndex.coerceIn(0, seed.verses.lastIndex.coerceAtLeast(0)))
     }
@@ -95,11 +107,31 @@ internal fun VerseExportDialog(
             seed.verses.subList(start, end + 1)
         }
     }
+    LaunchedEffect(seed, variant, startIndex, endIndex) {
+        if (variant == VerseCardVariant.VERSE_ONLY) {
+            loadingWords = false
+            return@LaunchedEffect
+        }
+        loadingWords = true
+        originals = runCatching {
+            withContext(Dispatchers.IO) {
+                selected.associate { verse ->
+                    originalKey(verse.chapter, verse.verse) to
+                        VerseOriginals.load(seed.bookName, verse.chapter, verse.verse)
+                }
+            }
+        }.getOrDefault(emptyMap())
+        loadingWords = false
+    }
+
     val spec = VerseCardSpec(
         bookName = seed.bookName,
         verses = selected,
         translationName = seed.translationName,
-        style = style
+        languageName = seed.translationLanguage,
+        style = style,
+        variant = variant,
+        originals = originals
     )
     // A postcard is a single readable image, so it holds at most two
     // verses. Longer ranges stay available for the PowerPoint deck.
@@ -147,6 +179,62 @@ internal fun VerseExportDialog(
                         )
                     }
                 }
+
+                Text(
+                    text = "Text",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    VerseCardVariant.entries.forEach { candidate ->
+                        val active = candidate == variant
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (active) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                            },
+                            border = androidx.compose.foundation.BorderStroke(
+                                width = 1.dp,
+                                color = if (active) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+                                }
+                            ),
+                            modifier = Modifier.clickable {
+                                SoundManager.play(SoundEvent.Click)
+                                variant = candidate
+                            }
+                        ) {
+                            Text(
+                                text = candidate.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (active) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = when {
+                        variant == VerseCardVariant.VERSE_ONLY -> variant.blurb
+                        loadingWords -> "Loading the original words…"
+                        originals.isEmpty() ->
+                            "No original words found for this passage."
+                        variant == VerseCardVariant.TRANSLATIONS ->
+                            variant.blurb + " (" +
+                                VerseOriginals.taggedLabels().joinToString(", ") + ")"
+                        else -> variant.blurb
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
 
                 Text(
                     text = "Format",
@@ -306,6 +394,7 @@ private fun StyleCard(
 
 /** Tiny on-screen approximation of each rendered card palette. */
 private fun stylePreviewColors(style: VerseCardStyle): Pair<Color, Color> = when (style) {
+    VerseCardStyle.JASON -> Color(0xFF0B1220) to Color(0xFFF2B65A)
     VerseCardStyle.PLAIN -> Color(0xFFFFFFFF) to Color(0x1D1D1F)
     VerseCardStyle.CLASSIC -> Color(0xFFF7F1E3) to Color(0xFFB08A4F)
     VerseCardStyle.MIDNIGHT -> Color(0xFF14304F) to Color(0xFFD9B96A)

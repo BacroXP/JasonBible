@@ -32,8 +32,12 @@ internal data class CardVerse(
 )
 
 
-/** The four stylish card designs plus a restrained plain one. */
+/**
+ * Card designs. [JASON] is the app's own look — dark blue, gold and the
+ * Jason Bible mark — and is the default; the others are alternatives.
+ */
 internal enum class VerseCardStyle(val label: String, val blurb: String) {
+    JASON("Jason Bible", "Navy and gold, with the app mark"),
     PLAIN("Plain", "White card, quiet serif type"),
     CLASSIC("Classic", "Ivory paper, double rule, letterpress"),
     MIDNIGHT("Midnight", "Deep navy gradient with gold"),
@@ -51,7 +55,13 @@ internal data class VerseCardSpec(
     val bookName: String,
     val verses: List<CardVerse>,
     val translationName: String? = null,
-    val style: VerseCardStyle = VerseCardStyle.PLAIN
+    /** Language of the active translation ("English", "German", …). */
+    val languageName: String? = null,
+    val style: VerseCardStyle = VerseCardStyle.JASON,
+    /** How much of the passage the card shows (verse, original, glosses). */
+    val variant: VerseCardVariant = VerseCardVariant.VERSE_ONLY,
+    /** Original-language columns keyed by [originalKey] (`"3:16"`). */
+    val originals: Map<String, List<OriginalWord>> = emptyMap()
 ) {
     /** A postcard is one image, so it holds one or two verses at most. */
     val supportsPostcard: Boolean
@@ -157,6 +167,10 @@ internal object VerseCardExporter {
     fun activeTranslationName(): String? =
         BibleCatalog.entryFor(SettingsManager.translation)?.displayName
 
+    /** Language of the active translation, for the card footer. */
+    fun activeLanguageName(): String? =
+        BibleCatalog.entryFor(SettingsManager.translation)?.languageName
+
 
     private fun fileStem(spec: VerseCardSpec): String =
         spec.referenceLabel
@@ -203,16 +217,54 @@ internal object VerseCardExporter {
                 RenderingHints.VALUE_RENDER_QUALITY
             )
             when (spec.style) {
+                VerseCardStyle.JASON -> drawJason(g, spec, width, height)
                 VerseCardStyle.PLAIN -> drawPlain(g, spec, width, height)
                 VerseCardStyle.CLASSIC -> drawClassic(g, spec, width, height)
                 VerseCardStyle.MIDNIGHT -> drawMidnight(g, spec, width, height)
                 VerseCardStyle.HORIZON -> drawHorizon(g, spec, width, height)
                 VerseCardStyle.SCRIPTURE -> drawScripture(g, spec, width, height)
             }
+            // The app mark and name sit on every card, whatever the design.
+            val (brandInk, brandGold) = brandColors(spec.style)
+            drawBrand(g, width, height, brandInk, brandGold)
         } finally {
             g.dispose()
         }
         return image
+    }
+
+
+    /**
+     * The app's own design: navy gradient, gold rules and the Jason Bible
+     * mark, with the verse in cream serif type.
+     */
+    private fun drawJason(g: Graphics2D, spec: VerseCardSpec, w: Int, h: Int) {
+        val navy = Color(0x0B1220)
+        val navyLight = Color(0x14294A)
+        val gold = Color(0xF2B65A)
+        val cream = Color(0xF5EFE3)
+        g.paint = GradientPaint(0f, 0f, navy, w.toFloat(), h.toFloat(), navyLight)
+        g.fillRect(0, 0, w, h)
+
+        // Soft gold glow in the top corner and a double gold frame.
+        g.color = withAlpha(gold, 20)
+        g.fillOval(w - w / 3, -h / 3, w / 2, h / 2)
+        g.color = gold
+        g.stroke = BasicStroke(3f)
+        g.drawRect(52, 52, w - 105, h - 105)
+        g.stroke = BasicStroke(1f)
+        g.drawRect(70, 70, w - 141, h - 141)
+
+        val margin = (w * 0.12f).toInt()
+        var y = drawEyebrow(g, spec.referenceLabel, gold, margin, (h * 0.16f).toInt(), 29f)
+        y += (h * 0.045f).toInt()
+        g.color = gold
+        g.fillRect(margin, y, 72, 4)
+        y += (h * 0.075f).toInt()
+        y = drawVerses(
+            g, spec, serifFont(Font.PLAIN), cream, gold, margin, y, w - margin * 2, h, 1.0f, false
+        )
+        drawFooterCentered(g, spec, withAlpha(gold, 230), w / 2, h - (h * 0.075f).toInt(), 25f)
     }
 
 
@@ -231,7 +283,9 @@ internal object VerseCardExporter {
         g.color = Color(0xFFC107)
         g.fillRect(margin, y, 64, 6)
         y += (h * 0.075f).toInt()
-        y = drawVerses(g, spec, serifFont(Font.PLAIN), ink, margin, y, w - margin * 2, h, 1.0f, false)
+        y = drawVerses(
+            g, spec, serifFont(Font.PLAIN), ink, Color(0xFFC107), margin, y, w - margin * 2, h, 1.0f, false
+        )
         drawFooterCentered(g, spec, accent, w / 2, h - (h * 0.07f).toInt(), 26f)
     }
 
@@ -258,7 +312,7 @@ internal object VerseCardExporter {
         )
         y += (h * 0.06f).toInt()
         y = drawVerses(
-            g, spec, serifFont(Font.ITALIC), ink, margin, y, w - margin * 2, h, 1.0f, true
+            g, spec, serifFont(Font.ITALIC), ink, rule, margin, y, w - margin * 2, h, 1.0f, true
         )
         drawFooterCentered(g, spec, withAlpha(rule, 200), center, h - (h * 0.155f).toInt(), 24f)
     }
@@ -287,7 +341,7 @@ internal object VerseCardExporter {
         g.fillRect(margin, y, 72, 4)
         y += (h * 0.075f).toInt()
         y = drawVerses(
-            g, spec, serifFont(Font.PLAIN), cream, margin, y, w - margin * 2, h, 1.0f, true
+            g, spec, serifFont(Font.PLAIN), cream, gold, margin, y, w - margin * 2, h, 1.0f, true
         )
         drawFooterCentered(g, spec, withAlpha(gold, 220), w / 2, h - (h * 0.075f).toInt(), 25f)
     }
@@ -313,7 +367,7 @@ internal object VerseCardExporter {
         g.color = pale
         g.fillRect(margin, y, 80, 5)
         y += (h * 0.078f).toInt()
-        y = drawVerses(g, spec, serifFont(Font.PLAIN), warm, margin, y, w - margin * 2, h, 1.0f, true)
+        y = drawVerses(g, spec, serifFont(Font.PLAIN), warm, pale, margin, y, w - margin * 2, h, 1.0f, true)
         drawFooterCentered(g, spec, pale, w / 2, h - (h * 0.075f).toInt(), 25f)
     }
 
@@ -345,7 +399,7 @@ internal object VerseCardExporter {
         )
         y += (h * 0.055f).toInt()
         y = drawVerses(
-            g, spec, serifFont(Font.PLAIN), ink, margin, y, w - margin * 2, h, 1.0f, false
+            g, spec, serifFont(Font.PLAIN), ink, olive, margin, y, w - margin * 2, h, 1.0f, false
         )
         drawFooterCentered(g, spec, withAlpha(olive, 210), center, h - (h * 0.15f).toInt(), 23f)
     }
@@ -404,12 +458,17 @@ internal object VerseCardExporter {
     }
 
 
-    /** Draws every verse (number + wrapped text); returns the next Y. */
+    /**
+     * Draws every verse (number + wrapped text), plus the original-language
+     * words when the card variant asks for them; returns the next Y.
+     * [accent] is the card's gold / rule colour, used for the originals.
+     */
     private fun drawVerses(
         g: Graphics2D,
         spec: VerseCardSpec,
         base: Font,
         color: Color,
+        accent: Color,
         x: Int,
         startY: Int,
         maxWidth: Int,
@@ -452,8 +511,176 @@ internal object VerseCardExporter {
                 lineGap = (bodyFont.size2D * 0.42f).toInt(),
                 bottomLimit = bottomLimit
             )
+            if (spec.variant != VerseCardVariant.VERSE_ONLY) {
+                y = drawOriginalWords(
+                    g = g,
+                    spec = spec,
+                    verse = verse,
+                    ink = color,
+                    accent = accent,
+                    x = x,
+                    startY = y,
+                    maxWidth = maxWidth,
+                    bottomLimit = bottomLimit,
+                    scale = scale
+                )
+            }
         }
         return y
+    }
+
+
+    /**
+     * Draws the original-language part of a card.
+     *
+     * [VerseCardVariant.ORIGINAL] prints the Greek / Hebrew words as one
+     * line under the verse. [VerseCardVariant.TRANSLATIONS] prints one
+     * column per word — the original on top, the matching word of every
+     * Strong's-tagged translation below — flowing into further rows when
+     * the card width runs out.
+     */
+    private fun drawOriginalWords(
+        g: Graphics2D,
+        spec: VerseCardSpec,
+        verse: CardVerse,
+        ink: Color,
+        accent: Color,
+        x: Int,
+        startY: Int,
+        maxWidth: Int,
+        bottomLimit: Int,
+        scale: Float
+    ): Int {
+        val words = spec.originals[originalKey(verse.chapter, verse.verse)].orEmpty()
+        if (words.isEmpty()) return startY
+        val rtl = words.firstOrNull()?.rtl == true
+        var y = startY + (20f * scale).toInt()
+
+        if (spec.variant == VerseCardVariant.ORIGINAL) {
+            return drawWrapped(
+                g = g,
+                text = words.joinToString(" ") { it.original },
+                font = serifFont(Font.PLAIN).deriveFont(30f * scale),
+                color = withAlpha(accent, 235),
+                x = x,
+                y = y,
+                maxWidth = maxWidth,
+                lineGap = (12f * scale).toInt(),
+                bottomLimit = bottomLimit
+            )
+        }
+
+        val ordered = if (rtl) words.asReversed() else words
+        val wordFont = serifFont(Font.PLAIN).deriveFont(26f * scale)
+        val glossFont = sansFont(Font.PLAIN).deriveFont(16f * scale)
+        val gapX = (24f * scale).toInt()
+        val gapY = (10f * scale).toInt()
+
+        // Measured width of each column (the widest of its lines).
+        val widths = ordered.map { word ->
+            g.font = wordFont
+            var width = g.fontMetrics.stringWidth(word.original)
+            g.font = glossFont
+            for (gloss in word.glosses) {
+                width = maxOf(width, g.fontMetrics.stringWidth(gloss.word))
+            }
+            width
+        }
+
+        // Break the columns into rows that fit the card width.
+        val rows = ArrayList<IntRange>(4)
+        var rowStart = 0
+        var rowWidth = 0
+        for (index in ordered.indices) {
+            val advance = if (rowWidth == 0) widths[index] else widths[index] + gapX
+            if (rowWidth + advance > maxWidth && index > rowStart) {
+                rows += rowStart until index
+                rowStart = index
+                rowWidth = widths[index]
+            } else {
+                rowWidth += advance
+            }
+        }
+        rows += rowStart until ordered.size
+
+        for (range in rows) {
+            var tallest = 0
+            for (index in range) {
+                g.font = wordFont
+                var columnHeight = g.fontMetrics.height
+                g.font = glossFont
+                for (gloss in ordered[index].glosses) {
+                    columnHeight += g.fontMetrics.height
+                }
+                tallest = maxOf(tallest, columnHeight)
+            }
+            if (y + tallest > bottomLimit) break
+            var cursorX = x
+            for (index in range) {
+                val word = ordered[index]
+                g.font = wordFont
+                g.color = withAlpha(accent, 240)
+                g.drawString(word.original, cursorX, y + g.fontMetrics.ascent)
+                var lineY = y + g.fontMetrics.height
+                g.font = glossFont
+                for (gloss in word.glosses) {
+                    g.color = withAlpha(ink, 195)
+                    g.drawString(gloss.word, cursorX, lineY + g.fontMetrics.ascent)
+                    lineY += g.fontMetrics.height
+                }
+                cursorX += widths[index] + gapX
+            }
+            y += tallest + gapY
+            if (y > bottomLimit) break
+        }
+        return y
+    }
+
+
+    /** Ink and gold of the app mark for each card design. */
+    private fun brandColors(style: VerseCardStyle): Pair<Color, Color> = when (style) {
+        VerseCardStyle.JASON -> Color(0xF5EFE3) to Color(0xF2B65A)
+        VerseCardStyle.PLAIN -> Color(0x1D1D1F) to Color(0xFFC107)
+        VerseCardStyle.CLASSIC -> Color(0x2C2418) to Color(0xB08A4F)
+        VerseCardStyle.MIDNIGHT -> Color(0xF6EBD0) to Color(0xD9B96A)
+        VerseCardStyle.HORIZON -> Color(0xFDF3E7) to Color(0xF0C6A0)
+        VerseCardStyle.SCRIPTURE -> Color(0x2F3526) to Color(0x6B7A4F)
+    }
+
+
+    /** The bundled app icon, drawn with the "Jason Bible" name on each card. */
+    private val brandIcon: BufferedImage? by lazy {
+        runCatching {
+            (object {}).javaClass.classLoader
+                ?.getResourceAsStream("icons/Icon.png")
+                ?.use { ImageIO.read(it) }
+        }.getOrNull()
+    }
+
+
+    private fun drawBrand(g: Graphics2D, width: Int, height: Int, ink: Color, gold: Color) {
+        val size = (height * 0.075f).toInt().coerceAtLeast(28)
+        val x = (width * 0.06f).toInt()
+        val y = height - (height * 0.155f).toInt() - size / 2
+        val icon = brandIcon
+        if (icon != null) {
+            g.drawImage(icon, x, y, size, size, null)
+        } else {
+            g.color = gold
+            g.fill(
+                RoundRectangle2D.Float(
+                    x.toFloat(), y.toFloat(), size.toFloat(), size.toFloat(),
+                    size * 0.28f, size * 0.28f
+                )
+            )
+        }
+        g.font = sansFont(Font.BOLD).deriveFont(size * 0.5f)
+        g.color = ink
+        g.drawString(
+            "Jason Bible",
+            x + size + (size * 0.24f).toInt(),
+            y + (size * 0.74f).toInt()
+        )
     }
 
 
@@ -469,7 +696,12 @@ internal object VerseCardExporter {
         g.font = font
         g.color = color
         val metrics = g.fontMetrics
-        val label = spec.translationName?.takeIf { it.isNotBlank() } ?: "BibleApp"
+        // Footer: app name, the translation and the language it is in.
+        val label = buildList {
+            add("Jason Bible")
+            spec.translationName?.takeIf { it.isNotBlank() }?.let { add(it) }
+            spec.languageName?.takeIf { it.isNotBlank() }?.let { add(it) }
+        }.joinToString(" \u00B7 ")
         g.drawString(label, center - metrics.stringWidth(label) / 2, y)
     }
 
