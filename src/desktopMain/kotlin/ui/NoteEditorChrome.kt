@@ -52,6 +52,8 @@ internal fun EditorHeader(
     saving: Boolean,
     onSave: () -> Unit,
     onExport: () -> Unit,
+    /** Opens the share dialog (token + QR code). */
+    onShare: (() -> Unit)? = null,
     onNew: (() -> Unit)?,
     onDelete: (() -> Unit)?,
     onBack: (() -> Unit)?,
@@ -105,6 +107,15 @@ internal fun EditorHeader(
                         icon = RibbonIcons.Back,
                         description = "Back",
                         onClick = onBack
+                    )
+                }
+            }
+            if (onShare != null) {
+                ToolbarTip(label = "Share note (token or QR code)") {
+                    ChromeIconButton(
+                        icon = RibbonIcons.Share,
+                        description = "Share note",
+                        onClick = onShare
                     )
                 }
             }
