@@ -50,7 +50,7 @@ object AppUpdater {
      * — that constant is what the installed package reports, and it is
      * what the update check compares against.
      */
-    const val CURRENT_VERSION = "2.3.0"
+    const val CURRENT_VERSION = "2.3.1"
 
     private const val OWNER = "BacroXP"
     private const val REPO = "JasonBible"
