@@ -512,11 +512,25 @@ fun NotesScreen(
     LaunchedEffect(selectedNote?.fileName) {
         val targetKey = selectedNote?.fileName
         if (targetKey != selectedKey) {
+            val leavingKey = selectedKey
+            val leavingText = editorValue.text
             selectedKey = targetKey
             val initial = TextFieldValue(selectedNote?.content.orEmpty())
             editorValue = initial
             undoManager.reset()
             undoManager.recordChange(initial, initial)
+            // Autosave in the background: switching notes cancels the idle
+            // timer above, so flush the note being left before its text is
+            // replaced. Runs off the UI thread — a slow disk never stalls
+            // the editor.
+            if (leavingKey != null && leavingKey != targetKey && leavingText.isNotBlank()) {
+                withContext(Dispatchers.IO) {
+                    val onDisk = NotesRepository.loadNote(leavingKey)?.content?.trimEnd()
+                    if (onDisk != leavingText.trimEnd()) {
+                        NotesRepository.saveNoteInPlace(leavingKey, leavingText)
+                    }
+                }
+            }
         }
     }
 
@@ -536,10 +550,18 @@ fun NotesScreen(
         val text = editorValue.text
         if (text.isBlank()) return@LaunchedEffect
         delay(AUTO_SAVE_IDLE_MS)
-        val onDisk = NotesRepository.loadNote(name)?.content?.trimEnd()
-        if (onDisk == text.trimEnd()) return@LaunchedEffect
-        NotesRepository.saveNoteInPlace(name, text)
-        notes = NotesRepository.listFiles()
+        // Disk I/O runs in the background, so typing never waits for it.
+        val saved = withContext(Dispatchers.IO) {
+            val onDisk = NotesRepository.loadNote(name)?.content?.trimEnd()
+            if (onDisk == text.trimEnd()) {
+                false
+            } else {
+                NotesRepository.saveNoteInPlace(name, text)
+                true
+            }
+        }
+        if (!saved) return@LaunchedEffect
+        notes = withContext(Dispatchers.IO) { NotesRepository.listFiles() }
         saveBanner = "Auto-saved ${name.substringAfterLast('/')}"
     }
 
@@ -2145,8 +2167,9 @@ fun NotesScreen(
             }
 
             // Custom highlight-color picker (toolbar rainbow dot).
-            // Applies the chosen color to the selection / cursor line via
-            // the same toggleColoredQuote the preset dots use.
+            // Applies the chosen color to the selection, or to the word
+            // under the caret, via the same toggleColoredQuote the preset
+            // dots use.
             if (colorPickerOpen) {
                 ColorPickerDialog(
                     initialHex = colorPickerHex,

@@ -263,31 +263,27 @@ internal fun buildReferenceLookup(text: String): ReferenceLookup {
                     )
                 )
             }
-            if (coloredQuoteRegex.matchEntire(stripped) == null) {
-                // Inline `$Book$C$V` tokens in ordinary lines. Colored-quote
-                // lines render their text verbatim (the transformation never
-                // chips tokens there), so excluding them keeps click-through
-                // consistent with what is actually drawn; whole-line refs are
-                // covered by byLine above.
-                findReferenceTokens(raw).forEach { token ->
-                    tokens.add(
-                        token.copy(
-                            sourceStart = token.sourceStart + scan,
-                            sourceEnd = token.sourceEnd + scan
-                        )
+            // Inline `$Book$C$V` tokens, including one inside a highlighted
+            // phrase: the editor chips it there too, so a tap on it must
+            // still open the verse.
+            findReferenceTokens(raw).forEach { token ->
+                tokens.add(
+                    token.copy(
+                        sourceStart = token.sourceStart + scan,
+                        sourceEnd = token.sourceEnd + scan
                     )
-                }
-                // Same for `@service:content` media tokens — including
-                // whole-line media refs, which never match the Bible
-                // referenceLineRegex and so land in this branch.
-                findMediaReferenceTokens(raw).forEach { token ->
-                    mediaTokens.add(
-                        token.copy(
-                            sourceStart = token.sourceStart + scan,
-                            sourceEnd = token.sourceEnd + scan
-                        )
+                )
+            }
+            // Same for `@service:content` media tokens — including
+            // whole-line media refs, which never match the Bible
+            // referenceLineRegex and so land in this branch.
+            findMediaReferenceTokens(raw).forEach { token ->
+                mediaTokens.add(
+                    token.copy(
+                        sourceStart = token.sourceStart + scan,
+                        sourceEnd = token.sourceEnd + scan
                     )
-                }
+                )
             }
         }
         starts[idx++] = scan
