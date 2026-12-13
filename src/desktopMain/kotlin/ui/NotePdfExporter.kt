@@ -292,6 +292,44 @@ object NotePdfExporter {
             PdfAlign.CENTER -> ((available - total) / 2f).coerceAtLeast(0f)
             PdfAlign.RIGHT -> (available - total).coerceAtLeast(0f)
         }
+
+        // Highlight bands go down first, one rectangle per run of words
+        // that share a colour, so the words print on top of them. Only
+        // the marked words get a band — never the whole line.
+        var bandStart = x
+        var bandColor: PdfColor? = null
+        fun flushBand(end: Float) {
+            val color = bandColor ?: return
+            flow.fillRect(
+                x = bandStart,
+                y = baseline - size * 0.24f,
+                width = (end - bandStart).coerceAtLeast(0f),
+                height = size * 1.06f,
+                color = color
+            )
+            bandColor = null
+        }
+        pieces.forEachIndexed { index, piece ->
+            if (index > 0 && piece.spaceBefore) {
+                x += flow.spaceWidth(size, piece.bold, piece.italic)
+            }
+            val band = piece.band
+            if (band != bandColor) {
+                flushBand(x)
+                if (band != null) {
+                    bandStart = x
+                    bandColor = band
+                }
+            }
+            x += flow.pieceWidth(piece, size)
+        }
+        flushBand(x)
+
+        x = left + when (block.align) {
+            PdfAlign.LEFT -> 0f
+            PdfAlign.CENTER -> ((available - total) / 2f).coerceAtLeast(0f)
+            PdfAlign.RIGHT -> (available - total).coerceAtLeast(0f)
+        }
         pieces.forEachIndexed { index, piece ->
             if (index > 0 && piece.spaceBefore) {
                 x += flow.spaceWidth(size, piece.bold, piece.italic)
@@ -321,6 +359,10 @@ private const val BODY_LINE_HEIGHT = 15f
 private const val LIST_INDENT = 16f
 private const val QUOTE_INDENT = 16f
 
+/** How much of a highlight colour reaches the paper (the editor's band
+ *  alpha), the rest is the white page behind it. */
+private const val HIGHLIGHT_BAND_STRENGTH = 0.42f
+
 /** Air between two paragraphs, replacing the source's blank line(s). */
 private const val PARAGRAPH_GAP = 9f
 private const val FOOTER_FONT_SIZE = 8f
@@ -348,7 +390,9 @@ private data class PdfRun(
     val bold: Boolean = false,
     val italic: Boolean = false,
     val underline: Boolean = false,
-    val color: PdfColor? = null
+    val color: PdfColor? = null,
+    /** Pale band painted behind this run — the editor's highlight look. */
+    val band: PdfColor? = null
 )
 
 /** A single word (plus its style) as laid out on a line. */
@@ -358,7 +402,8 @@ private data class PdfPiece(
     val italic: Boolean,
     val underline: Boolean,
     val color: PdfColor?,
-    val spaceBefore: Boolean
+    val spaceBefore: Boolean,
+    val band: PdfColor? = null
 )
 
 /** A paragraph-level unit: its runs plus how the block is laid out. */
@@ -432,46 +477,6 @@ private fun buildPdfBlocks(
             continue
         }
 
-        // Coloured quote: `"inner"[#hex] trailing` → the inner text in
-        // its own colour, then the trailing note as plain text.
-        val colored = coloredQuoteRegex.matchEntire(line)
-        if (colored != null) {
-            numberedCounter = 0
-            val inner = colored.groupValues[1]
-            val hex = colored.groupValues[2]
-            val trailing = colored.groupValues[3].trim()
-            // Same fallback as the editor: an unparsable / missing hex
-            // uses the theme's primary rather than printing black.
-            val runs = mutableListOf(
-                PdfRun(
-                    inner,
-                    italic = true,
-                    color = pdfColorFromHex(hex) ?: linkColors.primary
-                )
-            )
-            if (trailing.isNotEmpty()) {
-                // Keep exactly the gap the editor shows: one space when
-                // the source had whitespace, none when it did not.
-                val trailingStart = colored.groups[3]?.range?.first ?: line.length
-                val hadGap = trailingStart > 0 && line[trailingStart - 1].isWhitespace()
-                if (hadGap) runs.add(PdfRun(" "))
-                runs.addAll(readableRuns(trailing, linkColors))
-            }
-            blocks.add(
-                PdfBlock(
-                    runs = runs,
-                    fontSize = BODY_FONT_SIZE,
-                    lineHeight = BODY_LINE_HEIGHT,
-                    italic = true,
-                    indent = QUOTE_INDENT,
-                    quote = true,
-                    align = align,
-                    spaceBefore = 2f
-                )
-            )
-            continue
-        }
-
         // Headings keep Word's visual hierarchy: bigger, bolder, with a
         // little air above so sections read as sections.
         val headingPrefix = headingPrefixRegex.find(line)?.takeIf { it.range.first == 0 }
@@ -489,7 +494,7 @@ private fun buildPdfBlocks(
             }
             blocks.add(
                 PdfBlock(
-                    runs = readableRuns(text, linkColors, bold = true),
+                    runs = highlightedRuns(text, linkColors, bold = true),
                     fontSize = size,
                     lineHeight = size * 1.3f,
                     bold = true,
@@ -541,7 +546,7 @@ private fun buildPdfBlocks(
 
         blocks.add(
             PdfBlock(
-                runs = readableRuns(
+                runs = highlightedRuns(
                     line.trim(),
                     linkColors,
                     italic = quoteDepth > 0
@@ -569,7 +574,8 @@ private data class PdfRunStyle(
     val bold: Boolean,
     val italic: Boolean,
     val underline: Boolean,
-    val color: PdfColor?
+    val color: PdfColor?,
+    val band: PdfColor? = null
 )
 
 /** Splits [text] on inline emphasis markers into styled runs. */
@@ -577,10 +583,11 @@ private fun inlineRuns(
     text: String,
     bold: Boolean = false,
     italic: Boolean = false,
-    color: PdfColor? = null
+    color: PdfColor? = null,
+    band: PdfColor? = null
 ): List<PdfRun> {
     val out = mutableListOf<PdfRun>()
-    parseInline(text, PdfRunStyle(bold, italic, false, color), out)
+    parseInline(text, PdfRunStyle(bold, italic, false, color, band), out)
     return out.filter { it.text.isNotEmpty() }
 }
 
@@ -589,7 +596,16 @@ private fun parseInline(text: String, style: PdfRunStyle, out: MutableList<PdfRu
 
     fun flush() {
         if (plain.isEmpty()) return
-        out.add(PdfRun(plain.toString(), style.bold, style.italic, style.underline, style.color))
+        out.add(
+            PdfRun(
+                plain.toString(),
+                style.bold,
+                style.italic,
+                style.underline,
+                style.color,
+                style.band
+            )
+        )
         plain.setLength(0)
     }
 
@@ -662,6 +678,51 @@ private fun readableRuns(
     bold: Boolean = false,
     italic: Boolean = false,
     color: PdfColor? = null
+): List<PdfRun> = readableRuns(text, linkColors, bold, italic, color, band = null)
+
+
+/**
+ * Like [readableRuns], but also turns every `"words"[#hex]` mark into a
+ * run with a pale band behind it, exactly like the editor's highlight.
+ * A line may carry any number of marks, and the unmarked text between
+ * them stays plain — so a marked word never colours its whole line.
+ */
+private fun highlightedRuns(
+    text: String,
+    linkColors: PdfLinkColors,
+    bold: Boolean = false,
+    italic: Boolean = false
+): List<PdfRun> {
+    val spans = findColorSpans(text)
+    if (spans.isEmpty()) return readableRuns(text, linkColors, bold, italic)
+    val out = mutableListOf<PdfRun>()
+    var cursor = 0
+    for (span in spans) {
+        if (span.openStart < cursor) continue
+        if (span.openStart > cursor) {
+            out.addAll(readableRuns(text.substring(cursor, span.openStart), linkColors, bold, italic))
+        }
+        val band = pdfBandFromHex(span.hex)
+        val inner = text.substring(span.innerStart, span.innerEnd)
+        if (inner.isNotEmpty()) {
+            out.addAll(readableRuns(inner, linkColors, bold, italic, color = null, band = band))
+        }
+        cursor = span.closeEnd
+    }
+    if (cursor < text.length) {
+        out.addAll(readableRuns(text.substring(cursor), linkColors, bold, italic))
+    }
+    return out
+}
+
+
+private fun readableRuns(
+    text: String,
+    linkColors: PdfLinkColors,
+    bold: Boolean,
+    italic: Boolean,
+    color: PdfColor?,
+    band: PdfColor?
 ): List<PdfRun> {
     if (text.isEmpty()) return emptyList()
     val tokens = mutableListOf<PdfLinkSpan>()
@@ -702,7 +763,7 @@ private fun readableRuns(
     for (token in tokens) {
         if (token.start < cursor) continue
         if (token.start > cursor) {
-            out.addAll(inlineRuns(text.substring(cursor, token.start), bold, italic, color))
+            out.addAll(inlineRuns(text.substring(cursor, token.start), bold, italic, color, band))
         }
         out.add(
             PdfRun(
@@ -710,13 +771,15 @@ private fun readableRuns(
                 // Link chips are bold on screen, so they print bold too.
                 bold = true,
                 italic = italic,
-                color = token.color
+                color = token.color,
+                // A reference inside a highlight keeps the band.
+                band = band
             )
         )
         cursor = token.end
     }
     if (cursor < text.length) {
-        out.addAll(inlineRuns(text.substring(cursor), bold, italic, color))
+        out.addAll(inlineRuns(text.substring(cursor), bold, italic, color, band))
     }
     return out
 }
@@ -767,6 +830,23 @@ private fun pdfColorFromHex(hex: String): PdfColor? {
 }
 
 
+/**
+ * `[#hex]` → the pale band the editor paints behind marked words: the
+ * colour mixed onto white paper at the editor's band strength, so black
+ * text stays readable and the page keeps the screen's look.
+ */
+private fun pdfBandFromHex(hex: String): PdfColor? {
+    val color = pdfColorFromHex(hex) ?: return null
+    val keep = HIGHLIGHT_BAND_STRENGTH
+    val paper = 1f - keep
+    return PdfColor(
+        color.r * keep + paper,
+        color.g * keep + paper,
+        color.b * keep + paper
+    )
+}
+
+
 // ---------------------------------------------------------------------------
 // Wrapping / measuring
 // ---------------------------------------------------------------------------
@@ -788,7 +868,8 @@ private fun piecesOf(runs: List<PdfRun>): List<PdfPiece> {
                 italic = style.italic,
                 underline = style.underline,
                 color = style.color,
-                spaceBefore = pendingSpace && pieces.isNotEmpty()
+                spaceBefore = pendingSpace && pieces.isNotEmpty(),
+                band = style.band
             )
         )
         word.setLength(0)
@@ -971,6 +1052,14 @@ private class PdfPageWriter(
             stream.fill()
         }
         return advance
+    }
+
+    /** Solid rectangle — used for the pale highlight band under words. */
+    fun fillRect(x: Float, y: Float, width: Float, height: Float, color: PdfColor) {
+        if (width <= 0f || height <= 0f) return
+        stream.setNonStrokingColor(color.r, color.g, color.b)
+        stream.addRect(x, y, width, height)
+        stream.fill()
     }
 
     fun drawRule(x1: Float, x2: Float, yy: Float, gray: Float) {
