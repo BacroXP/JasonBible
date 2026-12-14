@@ -81,6 +81,12 @@ kotlin {
 
                 // PDF generation (for note export)
                 implementation("org.apache.pdfbox:pdfbox:3.0.4")
+
+                // QR codes for note sharing: core has both the encoder
+                // (share dialog) and the reader (import from an image).
+                // The `javase` helper module is not needed — the small
+                // BufferedImage → luminance adapter lives in data/NoteQr.kt.
+                implementation("com.google.zxing:core:3.5.3")
             }
         }
 

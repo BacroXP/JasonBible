@@ -335,18 +335,192 @@ internal fun applyBlockStyle(current: TextFieldValue, style: NoteStyle): TextFie
 }
 
 
-internal fun toggleColoredQuote(current: TextFieldValue, colorHex: String): TextFieldValue {
-    val start = minOf(current.selection.start, current.selection.end).coerceIn(0, current.text.length)
-    val end = maxOf(current.selection.start, current.selection.end).coerceIn(0, current.text.length)
-    if (start == end) return insertAtSelection(current, "\"text\"[$colorHex]")
-    val selected = current.text.substring(start, end)
-    val quoted = "\"$selected\"[$colorHex]"
-    val newText = buildString {
-        append(current.text.substring(0, start))
-        append(quoted)
-        append(current.text.substring(end))
+// ---------------------------------------------------------------------------
+// Highlight marks
+//
+// A highlight is stored as `"marked words"[#hex]`. A line can carry any
+// number of marks, side by side, so the toolbar can paint one word and then
+// another word of the same line in a second colour. To keep the markup flat
+// (no nesting), a new mark that lands inside an existing one splits it into
+// an unmarked run and two marked runs.
+// ---------------------------------------------------------------------------
+
+/**
+ * One run of a line. [hex] == null means plain, unmarked text. [start] is
+ * the source offset of [text] (after the opening quote for a marked run).
+ */
+private data class ColorPiece(val text: String, val hex: String?, val start: Int)
+
+private val colorPieceRegex = Regex("\"([^\"\n]*)\"\\[#([0-9A-Fa-f]{3,8})]")
+
+/** Splits [line] into plain and marked runs, in source order. */
+private fun colorPiecesOf(line: String): List<ColorPiece> {
+    val pieces = mutableListOf<ColorPiece>()
+    var pos = 0
+    colorPieceRegex.findAll(line).forEach { match ->
+        if (match.range.first > pos) {
+            pieces.add(ColorPiece(line.substring(pos, match.range.first), null, pos))
+        }
+        pieces.add(ColorPiece(match.groupValues[1], match.groupValues[2], match.range.first + 1))
+        pos = match.range.last + 1
     }
-    val cursor = start + quoted.length
+    if (pos < line.length) pieces.add(ColorPiece(line.substring(pos), null, pos))
+    return pieces
+}
+
+private fun serializedLength(piece: ColorPiece): Int {
+    val hex = piece.hex ?: return piece.text.length
+    return piece.text.length + 5 + hex.length
+}
+
+/** Joins runs back into source text. */
+private fun serializePieces(pieces: List<ColorPiece>): String = buildString {
+    pieces.forEach { piece ->
+        if (piece.text.isEmpty()) return@forEach
+        if (piece.hex == null) {
+            append(piece.text)
+        } else {
+            append('"')
+            append(piece.text)
+            append("\"[#")
+            append(piece.hex)
+            append(']')
+        }
+    }
+}
+
+private data class HighlightResult(val text: String, val caret: Int)
+
+/**
+ * Marks (or unmarks) `line[from, until)` in one colour. When the range sits
+ * inside an existing mark, that mark is split so the old colour stays on the
+ * words around the new one.
+ */
+private fun rewriteHighlight(line: String, from: Int, until: Int, colorHex: String): HighlightResult {
+    val start = from.coerceIn(0, line.length)
+    val end = until.coerceIn(start, line.length)
+    if (start == end) return HighlightResult(line, start)
+
+    val hex = colorHex.removePrefix("#")
+    val pieces = colorPiecesOf(line)
+    val starts = IntArray(pieces.size)
+    pieces.forEachIndexed { i, piece -> starts[i] = piece.start }
+
+    val selected = StringBuilder()
+    var firstOverlap = -1
+    var lastOverlap = -1
+    pieces.forEachIndexed { i, piece ->
+        val pStart = starts[i]
+        val pEnd = pStart + piece.text.length
+        if (pEnd <= start || pStart >= end) return@forEachIndexed
+        val insideFrom = maxOf(start, pStart) - pStart
+        val insideTo = minOf(end, pEnd) - pStart
+        selected.append(piece.text.substring(insideFrom, insideTo))
+        if (firstOverlap < 0) firstOverlap = i
+        lastOverlap = i
+    }
+    if (firstOverlap < 0) return HighlightResult(line, start)
+
+    // Clicking the same colour on exactly one existing mark removes it.
+    val only = pieces[firstOverlap]
+    val toggleOff = firstOverlap == lastOverlap &&
+        only.hex != null &&
+        only.hex.equals(hex, ignoreCase = true) &&
+        starts[firstOverlap] == start &&
+        starts[firstOverlap] + only.text.length == end
+    // A quotation mark cannot live inside the markup; leave the line alone.
+    if (!toggleOff && selected.contains('"')) return HighlightResult(line, start)
+
+    val result = mutableListOf<ColorPiece>()
+    var outLen = 0
+    var caret = start
+    fun add(piece: ColorPiece, caretAtEnd: Boolean) {
+        if (piece.text.isEmpty()) return
+        result.add(piece)
+        outLen += serializedLength(piece)
+        if (caretAtEnd) caret = outLen
+    }
+
+    pieces.forEachIndexed { i, piece ->
+        val pStart = starts[i]
+        val pEnd = pStart + piece.text.length
+        if (pEnd <= start || pStart >= end) {
+            add(piece, false)
+            return@forEachIndexed
+        }
+        val beforeLen = maxOf(start, pStart) - pStart
+        val afterFrom = minOf(end, pEnd) - pStart
+        if (beforeLen > 0) {
+            add(ColorPiece(piece.text.substring(0, beforeLen), piece.hex, pStart), false)
+        }
+        if (i == firstOverlap) {
+            add(ColorPiece(selected.toString(), if (toggleOff) null else hex, start), true)
+        }
+        if (afterFrom < piece.text.length) {
+            add(ColorPiece(piece.text.substring(afterFrom), piece.hex, pStart), false)
+        }
+    }
+    return HighlightResult(serializePieces(result), caret.coerceIn(0, line.length + 64))
+}
+
+/**
+ * Applies (or removes) a highlight colour, like a highlighter pen:
+ *
+ *  - no selection → the word under the caret is highlighted (a caret in
+ *    blank space inserts a `"text"[#hex]` placeholder to type over);
+ *  - a selection → only the selected words are highlighted, never the
+ *    whole line or paragraph;
+ *  - a multi-line selection → the covered part of each line;
+ *  - clicking the same colour again on a marked run removes the mark;
+ *  - marking a word inside an existing highlight keeps the old colour on
+ *    the words around it.
+ *
+ * The stored markup stays `"text"[#hex]`, so notes keep their format.
+ */
+internal fun toggleColoredQuote(current: TextFieldValue, colorHex: String): TextFieldValue {
+    val text = current.text
+    val selStart = minOf(current.selection.start, current.selection.end).coerceIn(0, text.length)
+    val selEnd = maxOf(current.selection.start, current.selection.end).coerceIn(0, text.length)
+
+    val start: Int
+    val end: Int
+    if (selStart == selEnd) {
+        val word = wordBoundsAt(text, selStart)
+        if (word.isEmpty()) return insertAtSelection(current, "\"text\"[$colorHex]")
+        start = word.first
+        end = word.last + 1
+    } else {
+        start = selStart
+        end = selEnd
+    }
+    if (start >= end) return current
+
+    // Every line the selection touches, with the covered part of that line.
+    val segments = mutableListOf<Triple<Int, Int, IntRange>>()
+    var lineStart = text.lastIndexOf('\n', start - 1).let { if (it < 0) 0 else it + 1 }
+    while (lineStart <= end && lineStart <= text.length) {
+        val lineEnd = text.indexOf('\n', lineStart).let { if (it < 0) text.length else it }
+        val from = maxOf(start, lineStart) - lineStart
+        val to = minOf(end, lineEnd) - lineStart
+        if (to > from) segments.add(Triple(lineStart, lineEnd, from until to))
+        if (lineEnd >= text.length || lineEnd >= end) break
+        lineStart = lineEnd + 1
+    }
+    if (segments.isEmpty()) return current
+
+    var newText = text
+    var caret = start
+    // Rewrite the LAST line first so the offsets of earlier lines stay valid.
+    segments.reversed().forEach { (lStart, lEnd, range) ->
+        val line = newText.substring(lStart, lEnd)
+        val rewritten = rewriteHighlight(line, range.first, range.last + 1, colorHex)
+        if (rewritten.text != line) {
+            newText = newText.substring(0, lStart) + rewritten.text + newText.substring(lEnd)
+        }
+        if (lStart == segments.first().first) caret = lStart + rewritten.caret
+    }
+
+    val cursor = caret.coerceIn(0, newText.length)
     return current.copy(text = newText, selection = TextRange(cursor, cursor))
 }
 
