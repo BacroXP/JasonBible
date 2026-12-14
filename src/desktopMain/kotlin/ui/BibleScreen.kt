@@ -71,6 +71,7 @@ import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -858,7 +859,12 @@ fun BibleScreen(
                                         }
                                         BibleHero(
                                             eyebrow = "SCRIPTURE",
-                                            title = "The Bible"
+                                            title = "The Bible",
+                                            centered = true
+                                        )
+                                        BibleReadingProgress(
+                                            readChapters = SettingsManager.readChapterCount(),
+                                            totalChapters = books.sumOf { it.chapters.size }
                                         )
                                         BookSection(
                                             section = testamentSections[0],
@@ -1037,16 +1043,23 @@ fun BibleScreen(
                                                         totalChapters = totalChapters
                                                     )
 
-                                                    Row(
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                                        modifier = Modifier.fillMaxWidth()
-                                                    ) {
+                                                    Box(modifier = Modifier.fillMaxWidth()) {
+                                                        // The chapter title is centred on
+                                                        // the page; the read / back buttons
+                                                        // keep their place on the right and
+                                                        // the title is inset symmetrically
+                                                        // so the centring stays true.
                                                         Column(
                                                             verticalArrangement = Arrangement.spacedBy(3.dp),
-                                                            modifier = Modifier.weight(1f)
+                                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .padding(horizontal = 96.dp)
                                                         ) {
-                                                            BibleEyebrow("CHAPTER")
+                                                            BibleEyebrow(
+                                                                "CHAPTER",
+                                                                textAlign = TextAlign.Center
+                                                            )
                                                             Row(
                                                                 verticalAlignment = Alignment.CenterVertically,
                                                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1057,30 +1070,36 @@ fun BibleScreen(
                                                                     style = MaterialTheme.typography.headlineSmall,
                                                                     maxLines = 1,
                                                                     overflow = TextOverflow.Ellipsis,
-                                                                    modifier = Modifier.weight(1f, fill = false)
+                                                                    textAlign = TextAlign.Center
                                                                 )
                                                             }
                                                         }
-                                                        // Mark the chapter on screen read;
-                                                        // feeds the hero ring, the Home
-                                                        // progress rings and the statistics.
-                                                        ChapterReadButton(
-                                                            read = SettingsManager.isChapterRead(
-                                                                selectedBook.book,
-                                                                chapter.chapter
-                                                            ),
-                                                            onToggle = {
-                                                                toggleChapterRead(chapter.chapter)
-                                                            }
-                                                        )
-                                                        ChromeIconButton(
-                                                            icon = RibbonIcons.Back,
-                                                            description = "Back to the books",
-                                                            onClick = {
-                                                                SoundManager.play(SoundEvent.Click)
-                                                                goBack()
-                                                            }
-                                                        )
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                            modifier = Modifier.align(Alignment.CenterEnd)
+                                                        ) {
+                                                            // Mark the chapter on screen read;
+                                                            // feeds the hero ring, the Home
+                                                            // progress rings and the statistics.
+                                                            ChapterReadButton(
+                                                                read = SettingsManager.isChapterRead(
+                                                                    selectedBook.book,
+                                                                    chapter.chapter
+                                                                ),
+                                                                onToggle = {
+                                                                    toggleChapterRead(chapter.chapter)
+                                                                }
+                                                            )
+                                                            ChromeIconButton(
+                                                                icon = RibbonIcons.Back,
+                                                                description = "Back to the books",
+                                                                onClick = {
+                                                                    SoundManager.play(SoundEvent.Click)
+                                                                    goBack()
+                                                                }
+                                                            )
+                                                        }
                                                     }
 
                                                     ChapterJumpStrip(

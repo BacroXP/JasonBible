@@ -18,10 +18,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -39,6 +41,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -60,7 +63,11 @@ import kotlinx.coroutines.launch
 
 /** Gold monospaced eyebrow line ("OLD TESTAMENT · 39 BOOKS"). */
 @Composable
-internal fun BibleEyebrow(text: String, modifier: Modifier = Modifier) {
+internal fun BibleEyebrow(
+    text: String,
+    modifier: Modifier = Modifier,
+    textAlign: TextAlign = TextAlign.Start
+) {
     Text(
         text = text,
         style = MaterialTheme.typography.labelSmall.copy(
@@ -69,6 +76,7 @@ internal fun BibleEyebrow(text: String, modifier: Modifier = Modifier) {
             fontWeight = FontWeight.SemiBold
         ),
         color = MaterialTheme.colorScheme.primary.copy(alpha = 0.9f),
+        textAlign = textAlign,
         modifier = modifier
     )
 }
@@ -80,27 +88,73 @@ internal fun BibleHero(
     eyebrow: String,
     title: String,
     subtitle: String? = null,
+    centered: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    val textAlign = if (centered) TextAlign.Center else TextAlign.Start
     Column(
         verticalArrangement = Arrangement.spacedBy(5.dp),
+        horizontalAlignment = if (centered) {
+            Alignment.CenterHorizontally
+        } else {
+            Alignment.Start
+        },
         modifier = modifier.fillMaxWidth()
     ) {
-        BibleEyebrow(eyebrow)
+        BibleEyebrow(eyebrow, textAlign = textAlign)
         Text(
             text = title,
             style = MaterialTheme.typography.displaySmall,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 2,
-            overflow = TextOverflow.Ellipsis
+            overflow = TextOverflow.Ellipsis,
+            textAlign = textAlign
         )
         if (subtitle != null) {
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = textAlign
             )
         }
+    }
+}
+
+
+/**
+ * Centered reading-progress bar of the whole Bible for the book index: the
+ * share of the translation's chapters marked read, with the counts in words
+ * underneath.
+ */
+@Composable
+internal fun BibleReadingProgress(
+    readChapters: Int,
+    totalChapters: Int,
+    modifier: Modifier = Modifier
+) {
+    val fraction = if (totalChapters > 0) {
+        (readChapters.toFloat() / totalChapters).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        LinearProgressIndicator(
+            progress = { fraction },
+            modifier = Modifier
+                .widthIn(max = 320.dp)
+                .fillMaxWidth()
+        )
+        Text(
+            text = "$readChapters of ${totalChapters.coerceAtLeast(0)} chapters read",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
     }
 }
 

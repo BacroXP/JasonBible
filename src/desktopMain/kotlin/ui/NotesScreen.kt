@@ -294,6 +294,10 @@ fun NotesScreen(
     // Right-click "Export reference" seed: the verses of the reference's
     // range, or null while the export dialog is closed.
     var referenceExport by remember { mutableStateOf<VerseExportSeed?>(null) }
+    // Share / import by token or QR code: the note open in the share
+    // dialog (null while closed) and the import dialog's open state.
+    var shareTarget by remember { mutableStateOf<ParsedNote?>(null) }
+    var sharedImportOpen by remember { mutableStateOf(false) }
     // Reference hover preview: the reference under the pointer plus the
     // pointer's window anchor, and its resolved verse text.
     var verseHover by remember { mutableStateOf<VerseHoverState?>(null) }
@@ -512,11 +516,25 @@ fun NotesScreen(
     LaunchedEffect(selectedNote?.fileName) {
         val targetKey = selectedNote?.fileName
         if (targetKey != selectedKey) {
+            val leavingKey = selectedKey
+            val leavingText = editorValue.text
             selectedKey = targetKey
             val initial = TextFieldValue(selectedNote?.content.orEmpty())
             editorValue = initial
             undoManager.reset()
             undoManager.recordChange(initial, initial)
+            // Autosave in the background: switching notes cancels the idle
+            // timer above, so flush the note being left before its text is
+            // replaced. Runs off the UI thread — a slow disk never stalls
+            // the editor.
+            if (leavingKey != null && leavingKey != targetKey && leavingText.isNotBlank()) {
+                withContext(Dispatchers.IO) {
+                    val onDisk = NotesRepository.loadNote(leavingKey)?.content?.trimEnd()
+                    if (onDisk != leavingText.trimEnd()) {
+                        NotesRepository.saveNoteInPlace(leavingKey, leavingText)
+                    }
+                }
+            }
         }
     }
 
@@ -536,10 +554,18 @@ fun NotesScreen(
         val text = editorValue.text
         if (text.isBlank()) return@LaunchedEffect
         delay(AUTO_SAVE_IDLE_MS)
-        val onDisk = NotesRepository.loadNote(name)?.content?.trimEnd()
-        if (onDisk == text.trimEnd()) return@LaunchedEffect
-        NotesRepository.saveNoteInPlace(name, text)
-        notes = NotesRepository.listFiles()
+        // Disk I/O runs in the background, so typing never waits for it.
+        val saved = withContext(Dispatchers.IO) {
+            val onDisk = NotesRepository.loadNote(name)?.content?.trimEnd()
+            if (onDisk == text.trimEnd()) {
+                false
+            } else {
+                NotesRepository.saveNoteInPlace(name, text)
+                true
+            }
+        }
+        if (!saved) return@LaunchedEffect
+        notes = withContext(Dispatchers.IO) { NotesRepository.listFiles() }
         saveBanner = "Auto-saved ${name.substringAfterLast('/')}"
     }
 
@@ -1388,6 +1414,19 @@ fun NotesScreen(
                                             }
                                         )
                                         Row(verticalAlignment = Alignment.CenterVertically) {
+                                            // Import a shared note: paste a
+                                            // token or read a QR code image.
+                                            Text(
+                                                text = "⤓",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier
+                                                    .clickable {
+                                                        SoundManager.play(SoundEvent.Click)
+                                                        sharedImportOpen = true
+                                                    }
+                                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                                            )
                                             // Import .note / .txt / .md files
                                             Text(
                                                 text = "⇪",
@@ -1595,6 +1634,15 @@ fun NotesScreen(
                             saving = saving,
                             onSave = { doSave() },
                             onExport = { doExport() },
+                            // Share what the user sees: unsaved edits go out
+                            // with the token, not the older file on disk.
+                            onShare = {
+                                shareTarget = selectedNote.copy(
+                                    content = editorValue.text.ifBlank {
+                                        selectedNote.content
+                                    }
+                                )
+                            },
                             onNew = { doCreateNote() },
                             onRename = { renameCandidate = selectedNote },
                             onDelete = { deleteCandidate = selectedNote },
@@ -2145,8 +2193,9 @@ fun NotesScreen(
             }
 
             // Custom highlight-color picker (toolbar rainbow dot).
-            // Applies the chosen color to the selection / cursor line via
-            // the same toggleColoredQuote the preset dots use.
+            // Applies the chosen color to the selection, or to the word
+            // under the caret, via the same toggleColoredQuote the preset
+            // dots use.
             if (colorPickerOpen) {
                 ColorPickerDialog(
                     initialHex = colorPickerHex,
@@ -2384,6 +2433,30 @@ fun NotesScreen(
                 VerseExportDialog(
                     seed = seed,
                     onDismiss = { referenceExport = null }
+                )
+            }
+
+            // Share the open note as a token / QR code.
+            shareTarget?.let { note ->
+                NoteShareDialog(
+                    note = note,
+                    onDismiss = { shareTarget = null }
+                )
+            }
+
+            // Import a note shared from another device. The import writes
+            // a NEW file through the normal save path, so an existing note
+            // with the same title keeps its own file.
+            if (sharedImportOpen) {
+                NoteImportDialog(
+                    onDismiss = { sharedImportOpen = false },
+                    onImport = { shared ->
+                        val saved = NotesRepository.saveNote(null, shared.content)
+                        notes = NotesRepository.listFiles()
+                        selectedFileNameState = saved.fileName
+                        sharedImportOpen = false
+                        saveBanner = "Imported ${saved.fileName}"
+                    }
                 )
             }
         }

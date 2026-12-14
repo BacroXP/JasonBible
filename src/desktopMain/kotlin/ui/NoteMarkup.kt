@@ -95,6 +95,42 @@ internal val referenceLineRegex =
 internal val coloredQuoteRegex =
     Regex("^\"(.+?)\"(?:\\[#([0-9A-Fa-f]{3,8})])?\\s*(.*)$")
 
+// Every coloured quote in a line, in source order. The toolbar's highlight
+// buttons wrap only the selected words, so a line can carry several marks
+// (`For God so "loved"[#FFD54F] the "world"[#EF5350]`) and one mark can
+// sit inside a sentence. Groups: 1 = the marked text, 2 = the hex colour.
+// This is the single source of truth for the editor's coloured bands; the
+// whole-line [coloredQuoteRegex] above is still what the read view, the
+// PDF exporter and the quote autocomplete parse.
+internal val colorSpanRegex =
+    Regex("\"([^\"\\n]*)\"\\[#([0-9A-Fa-f]{3,8})]")
+
+/**
+ * One `"text"[#hex]` mark of a line, with offsets relative to the start
+ * of the line's content (after any `# ` / `- ` / direction prefix).
+ */
+internal data class ColorSpan(
+    val openStart: Int,
+    val innerStart: Int,
+    val innerEnd: Int,
+    val closeEnd: Int,
+    val hex: String
+)
+
+/** Every coloured span of [line], in source order. */
+internal fun findColorSpans(line: String): List<ColorSpan> =
+    colorSpanRegex.findAll(line).map { match ->
+        val text = match.groupValues[1]
+        val start = match.range.first
+        ColorSpan(
+            openStart = start,
+            innerStart = start + 1,
+            innerEnd = start + 1 + text.length,
+            closeEnd = match.range.last + 1,
+            hex = match.groupValues[2]
+        )
+    }.toList()
+
 // Matches a `[#hex]` colour marker anywhere in a line. Used by the
 // toolbar's "no colour" dot to strip highlight colours while keeping the
 // quote markers themselves intact.
