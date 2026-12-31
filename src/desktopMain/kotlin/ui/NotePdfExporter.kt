@@ -26,7 +26,8 @@ import java.nio.file.Paths
  * Workflow:
  *  1. Open a native save-file dialog (`java.awt.FileDialog`) and let
  *     the user pick a destination. ".pdf" is appended if missing.
- *  2. Render the note's title + body to an A4 PDF using Apache PDFBox.
+ *  2. Render the note's title + body to a DIN A4 or DIN A5 PDF using
+ *     Apache PDFBox (the caller picks the paper size).
  *     The body is parsed with the SAME markup grammar the editor's
  *     visual transformation uses, so the page looks like the editor:
  *     `#`/`###` become real headings, `**bold**` / `*italic*` /
@@ -45,6 +46,17 @@ import java.nio.file.Paths
  * Returns the destination [Path] on success, or null if the user
  * cancelled the dialog or the write failed.
  */
+/** Paper sizes offered by the PDF export. */
+enum class PdfPageFormat(
+    val label: String,
+    val pageSize: PDRectangle,
+    val margin: Float
+) {
+    A4("DIN A4", PDRectangle.A4, 50f),
+    A5("DIN A5", PDRectangle.A5, 32f)
+}
+
+
 object NotePdfExporter {
 
     fun exportAsPdf(
@@ -53,7 +65,8 @@ object NotePdfExporter {
         /** The editor's `primary` — reference / media chips print in it. */
         primaryColor: Color = colorFromHexInternal(CITE_BLUE_HEX),
         /** The editor's `tertiary` — `[[note links]]` print in it. */
-        noteLinkColor: Color = primaryColor
+        noteLinkColor: Color = primaryColor,
+        pageFormat: PdfPageFormat = PdfPageFormat.A4
     ): Path? {
         val defaultName = (note.title.ifBlank { note.fileName.removeSuffix(".note") }) + ".pdf"
         val target = promptForPdfPath(defaultName) ?: return null
@@ -66,7 +79,8 @@ object NotePdfExporter {
                 linkColors = PdfLinkColors(
                     primary = pdfColorOf(primaryColor),
                     tertiary = pdfColorOf(noteLinkColor)
-                )
+                ),
+                pageFormat = pageFormat
             )
             target
         } catch (t: Throwable) {
@@ -85,7 +99,8 @@ object NotePdfExporter {
         bookName: String,
         chapterNumber: Int,
         verses: List<Verse>,
-        translationName: String?
+        translationName: String?,
+        pageFormat: PdfPageFormat = PdfPageFormat.A4
     ): Path? {
         val safeBook = bookName.trim()
             .replace(Regex("[\\\\/:*?\"<>|]"), "-")
@@ -106,7 +121,8 @@ object NotePdfExporter {
                 target = target,
                 title = "${bookName.trim()} $chapterNumber",
                 subtitle = translationName.orEmpty(),
-                content = body
+                content = body,
+                pageFormat = pageFormat
             )
             target
         } catch (t: Throwable) {
@@ -133,11 +149,12 @@ object NotePdfExporter {
         title: String,
         subtitle: String,
         content: String,
-        linkColors: PdfLinkColors = DEFAULT_LINK_COLORS
+        linkColors: PdfLinkColors = DEFAULT_LINK_COLORS,
+        pageFormat: PdfPageFormat = PdfPageFormat.A4
     ) {
         PDDocument().use { doc ->
-            val pageSize = PDRectangle.A4
-            val margin = 50f
+            val pageSize = pageFormat.pageSize
+            val margin = pageFormat.margin
             val flow = PdfPageWriter(doc, pageSize, margin)
 
             // ----- Title (wrapped like any other block) -----

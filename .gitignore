@@ -44,6 +44,7 @@ keystore.properties
 # Tooling and scratch output
 # ---------------------------------------------------------------------------
 .freebuff/
+.phone-worktree/
 stuff/
 *.tmp
 

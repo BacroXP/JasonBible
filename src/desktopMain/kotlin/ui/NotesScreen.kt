@@ -298,6 +298,8 @@ fun NotesScreen(
     // dialog (null while closed) and the import dialog's open state.
     var shareTarget by remember { mutableStateOf<ParsedNote?>(null) }
     var sharedImportOpen by remember { mutableStateOf(false) }
+    // Paper-size choice shown before the note PDF export runs.
+    var exportFormatDialogOpen by remember { mutableStateOf(false) }
     // Reference hover preview: the reference under the pointer plus the
     // pointer's window anchor, and its resolved verse text.
     var verseHover by remember { mutableStateOf<VerseHoverState?>(null) }
@@ -566,7 +568,8 @@ fun NotesScreen(
         }
         if (!saved) return@LaunchedEffect
         notes = withContext(Dispatchers.IO) { NotesRepository.listFiles() }
-        saveBanner = "Auto-saved ${name.substringAfterLast('/')}"
+        // No "Auto-saved" banner: the save runs in the background and must
+        // not put a popup over the text while the user keeps typing.
     }
 
     // Cross-screen "land me on this verse" effect.
@@ -803,14 +806,15 @@ fun NotesScreen(
     val pdfPrimaryColor = MaterialTheme.colorScheme.primary
     val pdfNoteLinkColor = MaterialTheme.colorScheme.tertiary
 
-    fun doExport() {
+    fun doExport(format: PdfPageFormat = PdfPageFormat.A4) {
         SoundManager.play(SoundEvent.Click)
         val note = selectedNote ?: return
         val path = NotePdfExporter.exportAsPdf(
             note,
             editorValue.text,
             primaryColor = pdfPrimaryColor,
-            noteLinkColor = pdfNoteLinkColor
+            noteLinkColor = pdfNoteLinkColor,
+            pageFormat = format
         )
         if (path != null) saveBanner = "PDF saved to $path"
     }
@@ -1633,7 +1637,7 @@ fun NotesScreen(
                             note = selectedNote,
                             saving = saving,
                             onSave = { doSave() },
-                            onExport = { doExport() },
+                            onExport = { exportFormatDialogOpen = true },
                             // Share what the user sees: unsaved edits go out
                             // with the token, not the older file on disk.
                             onShare = {
@@ -1983,7 +1987,7 @@ fun NotesScreen(
                                     // button banners / state semantics
                                     // cannot drift.
                                     onSave = { doSave() },
-                                    onExport = { doExport() },
+                                    onExport = { exportFormatDialogOpen = true },
                                     onBack = { doBack() },
                                     // Inline wrap (Ctrl+B / I / U) —
                                     // matches the toolbar's B / I / U
@@ -2433,6 +2437,38 @@ fun NotesScreen(
                 VerseExportDialog(
                     seed = seed,
                     onDismiss = { referenceExport = null }
+                )
+            }
+
+            // Paper size picker for the note PDF export (DIN A4 / DIN A5).
+            if (exportFormatDialogOpen) {
+                AlertDialog(
+                    onDismissRequest = { exportFormatDialogOpen = false },
+                    title = { Text("Export note as PDF") },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                "Choose the paper size",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            PdfPageFormat.entries.forEach { format ->
+                                Button(
+                                    onClick = {
+                                        exportFormatDialogOpen = false
+                                        doExport(format)
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(format.label)
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { exportFormatDialogOpen = false }) {
+                            Text("Cancel")
+                        }
+                    }
                 )
             }
 
