@@ -30,13 +30,19 @@ import java.nio.file.Path
  *
  * Returns the destination [Path] on success, or null when the write failed.
  */
-private const val PAGE_WIDTH = 595f
-private const val PAGE_HEIGHT = 842f
+/** Paper sizes offered by the PDF export. */
+enum class PdfPageFormat(
+    val label: String,
+    val width: Float,
+    val height: Float,
+    val margin: Float
+) {
+    A4("DIN A4", 595f, 842f, 50f),
+    A5("DIN A5", 420f, 595f, 32f)
+}
 
 
 object NotePdfExporter {
-
-    private const val MARGIN = 50f
 
     fun exportAsPdf(
         note: ParsedNote,
@@ -44,7 +50,8 @@ object NotePdfExporter {
         /** The editor's `primary` — reference / media chips print in it. */
         primaryColor: Color = colorFromHexInternal(CITE_BLUE_HEX),
         /** The editor's `tertiary` — `[[note links]]` print in it. */
-        noteLinkColor: Color = primaryColor
+        noteLinkColor: Color = primaryColor,
+        pageFormat: PdfPageFormat = PdfPageFormat.A4
     ): Path? {
         val title = note.title.ifBlank { note.fileName.removeSuffix(".note") }
         val linkColors = PdfLinkColors(
@@ -52,7 +59,7 @@ object NotePdfExporter {
             tertiary = pdfColorOf(noteLinkColor)
         )
         val bytes = runCatching {
-            render(title, note.fileName, sourceContent, linkColors)
+            render(title, note.fileName, sourceContent, linkColors, pageFormat)
         }.getOrNull() ?: return null
         return saveToDownloads("${safeFileName(title)}.pdf", "application/pdf", bytes)
     }
@@ -66,7 +73,8 @@ object NotePdfExporter {
         bookName: String,
         chapterNumber: Int,
         verses: List<Verse>,
-        translationName: String?
+        translationName: String?,
+        pageFormat: PdfPageFormat = PdfPageFormat.A4
     ): Path? {
         val body = buildString {
             for (verse in verses) {
@@ -77,7 +85,7 @@ object NotePdfExporter {
         }
         val title = "${bookName.trim()} $chapterNumber"
         val bytes = runCatching {
-            render(title, translationName.orEmpty(), body, DEFAULT_LINK_COLORS)
+            render(title, translationName.orEmpty(), body, DEFAULT_LINK_COLORS, pageFormat)
         }.getOrNull() ?: return null
         return saveToDownloads(
             "${safeFileName(title)}.pdf",
@@ -97,9 +105,11 @@ object NotePdfExporter {
         title: String,
         subtitle: String,
         content: String,
-        linkColors: PdfLinkColors
+        linkColors: PdfLinkColors,
+        pageFormat: PdfPageFormat
     ): ByteArray {
-        val flow = PdfPageWriter(MARGIN)
+        val margin = pageFormat.margin
+        val flow = PdfPageWriter(margin, pageFormat.width, pageFormat.height)
 
         // ----- Title (wrapped like any other block) -----
         val titleBlock = PdfBlock(
@@ -108,7 +118,7 @@ object NotePdfExporter {
             lineHeight = TITLE_FONT_SIZE * 1.3f,
             bold = true
         )
-        drawBlock(flow, titleBlock, MARGIN)
+        drawBlock(flow, titleBlock, margin)
         flow.gap(6f)
 
         // ----- Caption (source file name / translation name) -----
@@ -118,12 +128,12 @@ object NotePdfExporter {
                 fontSize = 9f,
                 lineHeight = 12f
             )
-            drawBlock(flow, captionBlock, MARGIN)
+            drawBlock(flow, captionBlock, margin)
             flow.gap(6f)
         }
 
         // ----- Horizontal divider -----
-        flow.drawRule(MARGIN, PAGE_WIDTH - MARGIN, flow.baseline() + 4f, 0.7f)
+        flow.drawRule(margin, pageFormat.width - margin, flow.baseline() + 4f, 0.7f)
         flow.gap(12f)
 
         // ----- Body blocks, paginated and word-wrapped -----
@@ -143,7 +153,7 @@ object NotePdfExporter {
             paragraphBreak = false
             previousWasQuote = block.quote
             flow.gap(spaceBefore)
-            drawBlock(flow, block, MARGIN)
+            drawBlock(flow, block, margin)
             flow.gap(block.spaceAfter)
         }
 
@@ -808,20 +818,24 @@ private fun wrapPieces(
  * right font / colour / underline. Same API as the desktop PDFBox writer,
  * so the block layout above is shared verbatim.
  */
-private class PdfPageWriter(private val margin: Float) {
+private class PdfPageWriter(
+    private val margin: Float,
+    private val pageWidth: Float,
+    private val pageHeight: Float
+) {
 
     private val doc = PdfDocument()
     private val pages = mutableListOf<PdfDocument.Page>()
     private var page: PdfDocument.Page = startPage()
-    private var y: Float = PAGE_HEIGHT - margin
+    private var y: Float = pageHeight - margin
     private val paints = mutableMapOf<Triple<Boolean, Boolean, Int>, Paint>()
 
-    val contentWidth: Float get() = PAGE_WIDTH - 2 * margin
+    val contentWidth: Float get() = pageWidth - 2 * margin
 
     private fun startPage(): PdfDocument.Page {
         val info = PdfDocument.PageInfo.Builder(
-            PAGE_WIDTH.toInt(),
-            PAGE_HEIGHT.toInt(),
+            pageWidth.toInt(),
+            pageHeight.toInt(),
             pages.size + 1
         ).create()
         return doc.startPage(info)
@@ -830,7 +844,7 @@ private class PdfPageWriter(private val margin: Float) {
     private fun newPage() {
         pages.add(page)
         page = startPage()
-        y = PAGE_HEIGHT - margin
+        y = pageHeight - margin
     }
 
     private fun paint(bold: Boolean, italic: Boolean, color: PdfColor): Paint =
@@ -944,8 +958,8 @@ private class PdfPageWriter(private val margin: Float) {
             val width = p.measureText(label)
             finished.canvas.drawText(
                 label,
-                (PAGE_WIDTH - width) / 2f,
-                PAGE_HEIGHT - footerZ,
+                (pageWidth - width) / 2f,
+                pageHeight - footerZ,
                 p
             )
         }

@@ -55,8 +55,8 @@ android {
         targetSdk = 35
         // Tracks the desktop release line: the shared data layer, theme
         // and screens are the same code as v2.3.0 on main.
-        versionCode = 2300
-        versionName = "2.3.0"
+        versionCode = 2400
+        versionName = "2.4.0"
     }
 
     signingConfigs {
@@ -109,6 +109,9 @@ dependencies {
 
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+
+    // QR codes for note sharing (token encode / decode).
+    implementation("com.google.zxing:core:3.5.3")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

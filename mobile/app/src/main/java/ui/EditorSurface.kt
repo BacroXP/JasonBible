@@ -47,6 +47,7 @@ import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -150,6 +151,10 @@ internal fun EditorSurface(
     val cursorColor = MaterialTheme.colorScheme.primary
     val backgroundColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
     var layoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+    // Height of the visible editor viewport in px. The caret-scroll effect
+    // below uses it to keep the line being typed in view — including when
+    // the on-screen keyboard shrinks the viewport.
+    var viewportHeightPx by remember { mutableStateOf(0) }
     // Track the most recent cursor position in Box-local coordinates —
     // the hover lookup only re-runs on PointerEventType.Move, but the
     // user can scroll the editor with the mouse wheel or keyboard
@@ -190,6 +195,33 @@ internal fun EditorSurface(
     // to convert the px press position to the DpOffset the DropdownMenu
     // anchors at.
     val density = LocalDensity.current
+
+    // Keep the caret line visible while the user types. Keys on the
+    // selection, the text, the layout and the viewport height (so opening
+    // the keyboard on a phone re-scrolls the caret into view).
+    LaunchedEffect(value.selection, value.text, layoutResult, viewportHeightPx) {
+        val layout = layoutResult ?: return@LaunchedEffect
+        val viewport = viewportHeightPx
+        if (viewport <= 0) return@LaunchedEffect
+        val sourceOffset = value.selection.end.coerceIn(0, value.text.length)
+        val mapping = (visualTransformation as? NoteVisualTransformation)?.offsetMapping
+        val displayedOffset = mapping?.originalToTransformed(sourceOffset) ?: sourceOffset
+        if (displayedOffset > layout.layoutInput.text.length) return@LaunchedEffect
+        val line = layout.getLineForOffset(displayedOffset)
+        val marginPx = with(density) { 28.dp.toPx() }
+        val lineTop = layout.getLineTop(line)
+        val lineBottom = layout.getLineBottom(line)
+        val visibleHeight = (viewport - marginPx).coerceAtLeast(1f)
+        val current = scrollState.value.toFloat()
+        val target = when {
+            lineTop < current + marginPx -> lineTop - marginPx
+            lineBottom > current + visibleHeight - marginPx ->
+                lineBottom - visibleHeight + marginPx
+            else -> return@LaunchedEffect
+        }
+        scrollState.scrollTo(target.toInt().coerceAtLeast(0))
+    }
+
     // Live keyboard state (Shift detection for the verse-range picker).
     // Same hoisting rationale: LocalWindowInfo.current is a @Composable
     // call, so it must be captured before the pointerInput lambdas.
@@ -237,6 +269,7 @@ internal fun EditorSurface(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .onSizeChanged { viewportHeightPx = it.height }
                 .onGloballyPositioned { editorWindowPos = it.positionInWindow() }
                 .padding(horizontal = 12.dp, vertical = 10.dp)
                 .then(
